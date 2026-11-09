@@ -13,7 +13,7 @@ Resource Manager is currently a portable-first Windows diagnostics prototype. It
 
 The app creates `Data/history.db` beside the executable when that folder is writable. Enable **Private session** to avoid adding samples; unwritable folders fall back to memory-only monitoring.
 
-The console uses a compact left sidebar. Select a process, endpoint, service, file or finding for raw details. Network includes a sampled endpoint-count trend and a clickable connection diagram; service details show ports owned by its hosting PID. Shared hosts cannot attribute a port to one individual service.
+The console uses a compact left sidebar. Select a process, endpoint, service, file or finding for raw details. Network supports exact `port:8080` and `pid:123` searches, a sampled endpoint-count trend, a clickable connection diagram, and service candidates for the process owning a selected port. You can stop an explicitly selected candidate after confirmation. Shared hosts cannot attribute a port to one individual service, so every service in that host is shown with a warning.
 
 Settings offers interface scale, compact/comfortable rows, diagram visibility and faster monitoring. Preferences are saved to `Data/preferences.json` on exit except in a private session. Lean mode requests resources every 4 seconds, process/network captures every 10 seconds and service/security captures every 60 seconds. Deep file/module inspection is on demand.
 

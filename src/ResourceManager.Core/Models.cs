@@ -69,6 +69,17 @@ public sealed record NetworkFlow(
 
 public sealed record ServiceRecord(string Name, string DisplayName, string Status, int? ProcessId, string StartType);
 
+public static class ServicePortOwnership
+{
+    public static IReadOnlyList<ServiceRecord> FindCandidates(NetworkFlow? flow, IEnumerable<ServiceRecord> services)
+    {
+        if (flow is null) return [];
+        return services.Where(service => service.ProcessId == flow.Pid)
+            .OrderBy(service => service.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+}
+
 public sealed record FolderRelationship(
     ProcessIdentity Process,
     string ProcessName,

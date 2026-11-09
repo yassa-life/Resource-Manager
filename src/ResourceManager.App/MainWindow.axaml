@@ -78,7 +78,7 @@
         <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto,*" RowSpacing="14">
           <StackPanel Spacing="4"><TextBlock Classes="page-title" Text="network inspector"/><TextBlock Classes="muted" Text="Which application owns a port, and where its connection goes."/><TextBlock Classes="muted" Text="{Binding NetworkCollectorStatus}" TextWrapping="Wrap"/></StackPanel>
           <Border Grid.Row="1" Classes="notice"><TextBlock Text="PORTABLE VISIBILITY · Live IPv4/IPv6 TCP endpoints and bound UDP ports. These are endpoints, not HTTP request counts. Capture of short-lived flows needs an enhanced collector." TextWrapping="Wrap"/></Border>
-          <TextBox Grid.Row="2" PlaceholderText="search process, ip, port, protocol · pid:123 for an exact owner" Text="{Binding NetworkSearch, Mode=TwoWay}"/>
+          <TextBox Grid.Row="2" PlaceholderText="search process, ip, port, protocol · port:8080 or pid:123 for an exact match" Text="{Binding NetworkSearch, Mode=TwoWay}"/>
           <Grid Grid.Row="3" IsVisible="{Binding ShowDiagrams}" ColumnDefinitions="1*,2*" ColumnSpacing="12">
             <Border Classes="card"><StackPanel Spacing="8"><TextBlock Classes="eyebrow" Text="endpoint count / recent captures"/><local:EndpointHistoryControl Height="90" Items="{Binding EndpointCounts}"/><TextBlock Classes="muted" Text="{Binding NetworkSummary}" TextWrapping="Wrap"/></StackPanel></Border>
             <Border Grid.Column="1" Classes="card"><StackPanel Spacing="6"><TextBlock Classes="eyebrow" Text="connection map / first filtered endpoints"/><local:NetworkMapControl Height="132" Items="{Binding VisibleNetworkFlows}" FlowSelected="NetworkMap_FlowSelected"/></StackPanel></Border>
@@ -87,7 +87,13 @@
           <Border Classes="card" Padding="0"><DataGrid ItemsSource="{Binding VisibleNetworkFlows}" SelectedItem="{Binding SelectedNetworkFlow, Mode=TwoWay}" SelectionChanged="NetworkGrid_SelectionChanged" AutoGenerateColumns="False" IsReadOnly="True">
             <DataGrid.Columns><DataGridTextColumn Header="application" Binding="{Binding ProcessName}" Width="1.2*"/><DataGridTextColumn Header="pid" Binding="{Binding Pid}" Width="70"/><DataGridTextColumn Header="type" Binding="{Binding Protocol}" Width="70"/><DataGridTextColumn Header="ip" Binding="{Binding AddressFamily}" Width="60"/><DataGridTextColumn Header="local" Binding="{Binding LocalEndpoint}" Width="1.5*"/><DataGridTextColumn Header="remote" Binding="{Binding RemoteEndpoint}" Width="1.5*"/><DataGridTextColumn Header="state" Binding="{Binding State}" Width="110"/><DataGridTextColumn Header="explanation" Binding="{Binding Explanation}" Width="2.5*"/></DataGrid.Columns>
           </DataGrid></Border>
-          <Border Grid.Column="1" Classes="card"><ScrollViewer><StackPanel Spacing="12"><TextBlock Classes="eyebrow" Text="endpoint / technical details"/><Button HorizontalAlignment="Left" Content="inspect owning process →" Click="OpenNetworkOwner_Click"/><TextBlock Classes="technical" Text="{Binding NetworkTechnicalDetails}" TextWrapping="Wrap"/></StackPanel></ScrollViewer></Border>
+          <Border Grid.Column="1" Classes="card"><ScrollViewer><StackPanel Spacing="12"><TextBlock Classes="eyebrow" Text="endpoint / technical details"/><Button HorizontalAlignment="Left" Content="inspect owning process →" Click="OpenNetworkOwner_Click"/><TextBlock Classes="technical" Text="{Binding NetworkTechnicalDetails}" TextWrapping="Wrap"/>
+              <TextBlock Classes="eyebrow" Text="services in owning process"/><TextBlock Classes="muted" Text="{Binding NetworkServiceSummary}" TextWrapping="Wrap"/>
+              <DataGrid Height="140" ItemsSource="{Binding NetworkServiceCandidates}" SelectedItem="{Binding SelectedNetworkService, Mode=TwoWay}" AutoGenerateColumns="False" IsReadOnly="True">
+                <DataGrid.Columns><DataGridTextColumn Header="service" Binding="{Binding DisplayName}" Width="*"/><DataGridTextColumn Header="state" Binding="{Binding Status}" Width="85"/></DataGrid.Columns>
+              </DataGrid>
+              <Button Classes="danger" HorizontalAlignment="Left" IsEnabled="{Binding !IsServiceBusy}" Content="stop selected service…" Click="NetworkServiceStop_Click"/>
+            </StackPanel></ScrollViewer></Border>
           </Grid>
         </Grid>
       </TabItem>

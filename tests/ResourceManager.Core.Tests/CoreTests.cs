@@ -31,4 +31,20 @@ public class CoreTests
             Assert.False(string.IsNullOrWhiteSpace(component.Publisher));
         });
     }
+
+    [Fact]
+    public void PortOwnershipReturnsEveryServiceSharingTheOwningProcess()
+    {
+        var flow = new NetworkFlow("TCP", "127.0.0.1", 8080, "0.0.0.0", 0, "Listen", 42, "svchost", DateTimeOffset.Now);
+        ServiceRecord[] services =
+        [
+            new("unrelated", "Unrelated", "Running", 7, "Auto"),
+            new("second", "Zulu Service", "Running", 42, "Auto"),
+            new("first", "Alpha Service", "Running", 42, "Manual")
+        ];
+
+        var candidates = ServicePortOwnership.FindCandidates(flow, services);
+
+        Assert.Equal(["first", "second"], candidates.Select(service => service.Name));
+    }
 }

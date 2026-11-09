@@ -28,6 +28,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private ResourceSample? _current;
     private ProcessSnapshot? _selectedProcess;
     private NetworkFlow? _selectedNetworkFlow;
+    private ServiceRecord? _selectedNetworkService;
     private ServiceRecord? _selectedService;
     private FolderRelationship? _selectedFolderRelationship;
     private ThreatFinding? _selectedFinding;
@@ -60,6 +61,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public RangeObservableCollection<ServiceRecord> Services { get; } = [];
     public RangeObservableCollection<NetworkFlow> VisibleNetworkFlows { get; } = [];
     public RangeObservableCollection<NetworkFlow> OverviewNetworkFlows { get; } = [];
+    public RangeObservableCollection<ServiceRecord> NetworkServiceCandidates { get; } = [];
     public ObservableCollection<DiskEntry> DiskEntries { get; } = [];
     public ObservableCollection<DiskEntry> VisibleDiskEntries { get; } = [];
     public ObservableCollection<DiskTreeNode> DiskTree { get; } = [];
@@ -74,7 +76,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
 
     public ResourceSample? Current { get => _current; private set => Set(ref _current, value); }
     public ProcessSnapshot? SelectedProcess { get => _selectedProcess; set { if (_selectedProcess?.Identity != value?.Identity) { _deepInspect?.Cancel(); DeepProcessDetails = "Deep inspection is off by default to keep monitoring lightweight."; } Set(ref _selectedProcess, value); OnPropertyChanged(nameof(ProcessTechnicalDetails)); RefreshRelatedFlows(); if (value is not null) InspectorDetails = ProcessTechnicalDetails; } }
-    public NetworkFlow? SelectedNetworkFlow { get => _selectedNetworkFlow; set { Set(ref _selectedNetworkFlow, value); OnPropertyChanged(nameof(NetworkTechnicalDetails)); if (value is not null) InspectorDetails = NetworkTechnicalDetails; } }
+    public NetworkFlow? SelectedNetworkFlow { get => _selectedNetworkFlow; set { Set(ref _selectedNetworkFlow, value); OnPropertyChanged(nameof(NetworkTechnicalDetails)); RefreshNetworkServiceCandidates(); if (value is not null) InspectorDetails = NetworkTechnicalDetails; } }
+    public ServiceRecord? SelectedNetworkService { get => _selectedNetworkService; set => Set(ref _selectedNetworkService, value); }
     public ServiceRecord? SelectedService { get => _selectedService; set { Set(ref _selectedService, value); OnPropertyChanged(nameof(ServiceTechnicalDetails)); RefreshRelatedFlows(); if (value is not null) InspectorDetails = ServiceTechnicalDetails; } }
     public FolderRelationship? SelectedFolderRelationship { get => _selectedFolderRelationship; set { Set(ref _selectedFolderRelationship, value); OnPropertyChanged(nameof(FolderTechnicalDetails)); if (value is not null) InspectorDetails = FolderTechnicalDetails; } }
     public ThreatFinding? SelectedFinding { get => _selectedFinding; set { Set(ref _selectedFinding, value); OnPropertyChanged(nameof(FindingTechnicalDetails)); if (value is not null) InspectorDetails = FindingTechnicalDetails; } }
@@ -110,6 +113,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public string ServiceNetworkSummary => SelectedService?.ProcessId is not { } pid ? "select a running service to inspect its host ports"
         : $"pid {pid} · {ServiceNetworkFlows.Count} endpoints · {Services.Count(s => s.ProcessId == pid)} hosted services\nPorts belong to the host process; shared-host ownership cannot identify one specific service.";
     public string NetworkSummary => $"{NetworkFlows.Count(f => f.Protocol == "TCP")} tcp · {NetworkFlows.Count(f => f.Protocol == "UDP")} udp · {NetworkFlows.Count(f => f.State.Equals("Established", StringComparison.OrdinalIgnoreCase))} established";
+    public string NetworkServiceSummary => SelectedNetworkFlow is not { } flow
+        ? "Select an endpoint to see services hosted by its owner."
+        : NetworkServiceCandidates.Count switch
+        {
+            0 => $"No Windows service is hosted by pid {flow.Pid}. This port belongs to an application or an unlisted system component.",
+            1 => $"{NetworkServiceCandidates[0].DisplayName} shares pid {flow.Pid} with this port.",
+            _ => $"{NetworkServiceCandidates.Count} services share pid {flow.Pid}. Windows cannot identify which one owns this port; select the intended service carefully."
+        };
     public bool FastMonitoring { get => _fastMonitoring; set => Set(ref _fastMonitoring, value); }
     public bool SamplingPaused { get => _samplingPaused; set => Set(ref _samplingPaused, value); }
     public string NetworkCollectorStatus => _network.StatusMessage;
@@ -266,6 +277,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                         SelectedService = Services.FirstOrDefault(x => x.Name == selectedName);
                         OnPropertyChanged(nameof(ServiceStatusText));
                         RefreshRelatedFlows();
+                        RefreshNetworkServiceCandidates();
                     }
                     if (securityDue)
                     {
@@ -405,6 +417,25 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         finally { IsServiceBusy = false; }
     }
 
+    public async Task<ActionAudit?> StopSelectedNetworkServiceAsync()
+    {
+        if (IsServiceBusy || SelectedNetworkService is not { } selected) return null;
+        IsServiceBusy = true;
+        try
+        {
+            var result = await CompleteActionAsync(_serviceController.ControlAsync(selected.Name, "Stop", _lifetime.Token));
+            var selectedServiceName = SelectedService?.Name;
+            var services = await Task.Run(async () => await _services.CaptureAsync(_lifetime.Token));
+            Replace(Services, services);
+            SelectedService = Services.FirstOrDefault(s => s.Name == selectedServiceName);
+            RefreshNetworkServiceCandidates();
+            SelectedNetworkService = NetworkServiceCandidates.FirstOrDefault(s => s.Name == selected.Name);
+            OnPropertyChanged(nameof(ServiceStatusText));
+            return result;
+        }
+        finally { IsServiceBusy = false; }
+    }
+
     private void RefreshRelatedFlows()
     {
         Replace(ServiceNetworkFlows, SelectedService?.ProcessId is { } pid
@@ -412,6 +443,15 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         Replace(ProcessNetworkFlows, SelectedProcess is { } process
             ? NetworkFlows.Where(f => f.Pid == process.Pid) : []);
         OnPropertyChanged(nameof(ServiceNetworkSummary));
+    }
+
+    private void RefreshNetworkServiceCandidates()
+    {
+        var selectedName = SelectedNetworkService?.Name;
+        Replace(NetworkServiceCandidates, ServicePortOwnership.FindCandidates(SelectedNetworkFlow, Services));
+        SelectedNetworkService = NetworkServiceCandidates.FirstOrDefault(service => service.Name == selectedName)
+            ?? (NetworkServiceCandidates.Count == 1 ? NetworkServiceCandidates[0] : null);
+        OnPropertyChanged(nameof(NetworkServiceSummary));
     }
 
     private string PreferencesPath => Path.Combine(AppContext.BaseDirectory, "Data", "preferences.json");
@@ -491,6 +531,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         if (query.StartsWith("pid:", StringComparison.OrdinalIgnoreCase) && int.TryParse(query[4..], out var pid))
         {
             Replace(VisibleNetworkFlows, NetworkFlows.Where(f => f.Pid == pid));
+            return;
+        }
+        if (query.StartsWith("port:", StringComparison.OrdinalIgnoreCase) && int.TryParse(query[5..], out var port))
+        {
+            Replace(VisibleNetworkFlows, NetworkFlows.Where(f => f.LocalPort == port));
             return;
         }
         Replace(VisibleNetworkFlows, NetworkFlows.Where(f => query.Length == 0 || f.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase)

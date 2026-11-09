@@ -175,6 +175,19 @@ public partial class MainWindow : Window
     private async void ServiceContinue_Click(object? sender, RoutedEventArgs e) => await ControlServiceAsync("Continue");
     private async void ServiceRestart_Click(object? sender, RoutedEventArgs e) => await ControlServiceAsync("Restart");
 
+    private async void NetworkServiceStop_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedNetworkFlow is not { } flow || ViewModel.SelectedNetworkService is not { } service)
+        { await Notice("Select a service", "Select an endpoint and one of the services hosted by its owning process."); return; }
+        var sharedWarning = ViewModel.NetworkServiceCandidates.Count > 1
+            ? $"\n\n{ViewModel.NetworkServiceCandidates.Count} services share this PID. Windows cannot prove that {service.DisplayName} alone owns port {flow.LocalPort}."
+            : string.Empty;
+        if (!await Confirm($"Stop {service.DisplayName}?",
+            $"Port: {flow.Protocol} {flow.LocalEndpoint}\nService: {service.Name}\nPID: {flow.Pid}{sharedWarning}\n\nStopping a service can interrupt dependent applications.", "Stop service")) return;
+        if (await ViewModel.StopSelectedNetworkServiceAsync() is { Succeeded: false } result)
+            await Notice("Service action failed", result.Error ?? "Windows rejected the action.");
+    }
+
     private void NetworkMap_FlowSelected(object? sender, NetworkFlow flow)
     {
         ViewModel.SelectedNetworkFlow = flow;
