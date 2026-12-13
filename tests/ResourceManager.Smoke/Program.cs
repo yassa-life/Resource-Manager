@@ -99,3 +99,15 @@ try
     Console.WriteLine($"OK signature check: system dll={verifier.IsSigned(cmd)?.ToString() ?? "undetermined"}, plain file={verifier.IsSigned(unsignedFile)?.ToString() ?? "undetermined"}");
 }
 finally { File.Delete(unsignedFile); }
+var sleeper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping", "-n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+try
+{
+    var id = new ProcessIdentity(sleeper.Id, new DateTimeOffset(sleeper.StartTime));
+    var controller = new WindowsProcessController();
+    var suspended = await controller.SetSuspendedAsync(id, true);
+    var resumed = await controller.SetSuspendedAsync(id, false);
+    if (!suspended.Succeeded || !resumed.Succeeded) throw new InvalidOperationException($"Suspend/resume failed: {suspended.Error} {resumed.Error}");
+    if ((await controller.SetSuspendedAsync(new ProcessIdentity(4, DateTimeOffset.Now), true)).Succeeded) throw new InvalidOperationException("System process was suspendable.");
+    Console.WriteLine("OK suspend/resume on a disposable child process; protected process rejected");
+}
+finally { sleeper.Kill(true); }

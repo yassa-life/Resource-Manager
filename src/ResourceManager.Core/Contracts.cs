@@ -49,6 +49,9 @@ public interface IProcessController
 {
     ValueTask<ActionAudit> TerminateAsync(ProcessIdentity identity, bool processTree, CancellationToken cancellationToken = default);
     ValueTask<ActionAudit> RestartAsync(ProcessSnapshot process, CancellationToken cancellationToken = default);
+    /// <summary>Asks the main window to close; the process may refuse or ignore it.</summary>
+    ValueTask<ActionAudit> CloseAsync(ProcessIdentity identity, CancellationToken cancellationToken = default);
+    ValueTask<ActionAudit> SetSuspendedAsync(ProcessIdentity identity, bool suspended, CancellationToken cancellationToken = default);
 }
 
 public interface ISignatureVerifier

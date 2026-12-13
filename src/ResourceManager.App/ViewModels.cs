@@ -392,6 +392,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         ? Task.FromResult<ActionAudit?>(null)
         : CompleteActionAsync(_controller.RestartAsync(SelectedProcess, _lifetime.Token));
 
+    public Task<ActionAudit?> CloseSelectedAsync() => SelectedProcess is null
+        ? Task.FromResult<ActionAudit?>(null)
+        : CompleteActionAsync(_controller.CloseAsync(SelectedProcess.Identity, _lifetime.Token));
+
+    public Task<ActionAudit?> SetSelectedSuspendedAsync(bool suspended) => SelectedProcess is null
+        ? Task.FromResult<ActionAudit?>(null)
+        : CompleteActionAsync(_controller.SetSuspendedAsync(SelectedProcess.Identity, suspended, _lifetime.Token));
+
     public async Task InspectSelectedProcessDeepAsync()
     {
         if (SelectedProcess is not { } snapshot) return;

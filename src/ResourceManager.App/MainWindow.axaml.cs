@@ -151,6 +151,22 @@ public partial class MainWindow : Window
             await Notice("Process action failed", result.Error ?? "Windows rejected the action.");
     }
 
+    private async Task RunProcessActionAsync(Func<Task<ActionAudit?>> action)
+    {
+        if (ViewModel.SelectedProcess is null) { await Notice("Select a process", "Select a process before using a control action."); return; }
+        if (await action() is { Succeeded: false } result) await Notice("Process action failed", result.Error ?? "Windows rejected the action.");
+    }
+
+    private async void CloseProcess_Click(object? sender, RoutedEventArgs e) => await RunProcessActionAsync(ViewModel.CloseSelectedAsync);
+    private async void ResumeProcess_Click(object? sender, RoutedEventArgs e) => await RunProcessActionAsync(() => ViewModel.SetSelectedSuspendedAsync(false));
+
+    private async void SuspendProcess_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedProcess is not { } process) { await Notice("Select a process", "Select a process before using a control action."); return; }
+        if (await Confirm("Suspend process?", $"{process.Name} ({process.Pid}) will freeze until you resume it. Windows or other programs waiting on it may appear hung.", "Suspend"))
+            await RunProcessActionAsync(() => ViewModel.SetSelectedSuspendedAsync(true));
+    }
+
     private async void RestartProcess_Click(object? sender, RoutedEventArgs e)
     {
         if (ViewModel.SelectedProcess is not { } process) { await Notice("Select a process", "Select a process before using a control action."); return; }
