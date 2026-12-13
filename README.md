@@ -35,6 +35,6 @@ Unsigned development packages are created under `artifacts/portable`. Production
 
 ## Current limitations
 
-- Portable network ownership currently covers IPv4 TCP/UDP tables. IPv6 and ETW enrichment belong in the next Windows collector increment.
+- Portable network ownership covers IPv4 and IPv6 TCP/UDP tables (sampled endpoints, no byte counts). ETW enrichment is not implemented.
 - Service controls are implemented through the Windows Service Control Manager, but protected actions do not yet offer on-demand elevation. Open-handle enumeration, Defender orchestration, suspend/resume, signed-publisher verification, and the elevated named-pipe broker are not active.
 - The local risk engine is intentionally explainable and conservative; it is not a malware verdict.

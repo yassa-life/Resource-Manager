@@ -47,4 +47,12 @@ public class CoreTests
 
         Assert.Equal(["first", "second"], candidates.Select(service => service.Name));
     }
+
+    [Fact]
+    public void CsvExportNeutralisesSpreadsheetFormulas()
+    {
+        var csv = SnapshotExport.Csv(new("t", ["name"], [["=cmd|' /c calc'!A1"], ["a\"b"]]));
+        Assert.Contains("\"'=cmd", csv);
+        Assert.Contains("\"a\"\"b\"", csv);
+    }
 }
