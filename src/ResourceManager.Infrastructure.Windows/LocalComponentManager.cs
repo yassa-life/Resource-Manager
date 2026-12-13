@@ -161,7 +161,8 @@ public sealed class LocalComponentManager : IComponentManager
             using var key = Registry.CurrentUser.CreateSubKey(path, true);
             key.SetValue(null, "Inspect with Resource Manager");
             using var commandKey = key.CreateSubKey("command", true);
-            commandKey.SetValue(null, command);
+            // "%1" on a drive is D:\ and the backslash escapes the closing quote; the trailing dot avoids that.
+            commandKey.SetValue(null, path.Contains(@"\Drive\") ? command.Replace("\"%1\"", "\"%1.\"") : command);
         }
     }
 
