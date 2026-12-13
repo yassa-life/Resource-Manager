@@ -7,6 +7,7 @@ public sealed class WindowsDiskScanner : IDiskScanner
     public async IAsyncEnumerable<DiskEntry> ScanAsync(string rootPath,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        var seen = 0;
         var pending = new Stack<string>();
         pending.Push(Path.GetFullPath(rootPath));
         while (pending.Count > 0)
@@ -46,7 +47,7 @@ public sealed class WindowsDiskScanner : IDiskScanner
                     yield return new DiskEntry(entry, info.Name, false, info.Length, info.Length,
                         info.Extension.ToLowerInvariant(), info.LastWriteTimeUtc);
                 }
-                await Task.Yield();
+                if (++seen % 256 == 0) await Task.Yield();
             }
         }
     }
