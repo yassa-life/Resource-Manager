@@ -22,6 +22,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private readonly IProcessController _controller;
     private readonly IProcessDetailInspector _processDetails;
     private readonly IComponentManager _componentManager;
+    private readonly ISignatureVerifier? _signatures;
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _scan;
     private CancellationTokenSource? _deepInspect;
@@ -164,8 +165,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         IServiceCollector services, IServiceController serviceController,
         IDiskScanner disk, IFolderRelationshipScanner folders, IThreatAnalyzer threats,
         IHistoryRepository history, IProcessController controller, IProcessDetailInspector processDetails,
-        IComponentManager componentManager)
+        IComponentManager componentManager, ISignatureVerifier? signatures = null)
     {
+        _signatures = signatures;
         _resources = resources; _processes = processes; _network = network; _services = services;
         _serviceController = serviceController; _disk = disk;
         _folders = folders; _threats = threats; _history = history; _controller = controller;
@@ -238,7 +240,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                 {
                     var top = processList.OrderByDescending(p => p.CpuPercent + p.WorkingSetBytes / 100_000_000d).Take(12);
                     var assessed = new List<ThreatFinding>();
-                    foreach (var process in top) assessed.Add(await _threats.AnalyzeAsync(process, flowList, token).ConfigureAwait(false));
+                    foreach (var process in top)
+                    {
+                        var signed = _signatures is null ? process.IsSigned : await Task.Run(() => _signatures.IsSigned(process.ExecutablePath), token).ConfigureAwait(false);
+                        assessed.Add(await _threats.AnalyzeAsync(process with { IsSigned = signed }, flowList, token).ConfigureAwait(false));
+                    }
                     findings = assessed.OrderByDescending(f => f.Score).ToArray();
                     nextSecurity = now.AddSeconds(backgroundInterval);
                 }

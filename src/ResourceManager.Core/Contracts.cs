@@ -51,6 +51,12 @@ public interface IProcessController
     ValueTask<ActionAudit> RestartAsync(ProcessSnapshot process, CancellationToken cancellationToken = default);
 }
 
+public interface ISignatureVerifier
+{
+    /// <summary>true = trusted Authenticode signature, false = unsigned or untrusted, null = could not be determined.</summary>
+    bool? IsSigned(string? path);
+}
+
 public interface IProcessDetailInspector
 {
     ValueTask<string> InspectAsync(ProcessSnapshot process, CancellationToken cancellationToken = default);

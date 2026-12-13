@@ -18,11 +18,12 @@ public partial class App : Application
             var dataDirectory = Path.Combine(AppContext.BaseDirectory, "Data");
             var history = new SqliteHistoryRepository(Path.Combine(dataDirectory, "history.db"));
             var serviceManager = new WindowsServiceManager();
+            var signatures = new WindowsSignatureVerifier();
             var viewModel = new MainWindowViewModel(
                 new WindowsResourceCollector(), new WindowsProcessCollector(), new WindowsNetworkCollector(),
                 serviceManager, serviceManager,
                 new WindowsDiskScanner(), new WindowsFolderRelationshipScanner(), new LocalThreatAnalyzer(), history,
-                new WindowsProcessController(), new WindowsProcessDetailInspector(), new LocalComponentManager());
+                new WindowsProcessController(), new WindowsProcessDetailInspector(signatures), new LocalComponentManager(), signatures);
             var inspectPath = desktop.Args is ["--inspect", var path, ..] ? path : null;
             desktop.MainWindow = new MainWindow { DataContext = viewModel, InitialInspectPath = inspectPath };
             desktop.Exit += async (_, _) => await viewModel.DisposeAsync();

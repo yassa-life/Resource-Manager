@@ -89,3 +89,13 @@ Console.WriteLine($"OK disk scan: at least {diskEntries} files found in the smok
 Console.WriteLine($"OK threat contract: {finding.Score}/100 {finding.Severity}, {finding.Evidence.Count} evidence items");
 Console.WriteLine($"OK deep process inspector: {deepReport.Length:N0} report characters");
 Console.WriteLine("OK control safeguards: self termination, invalid service and critical-service restart rejected");
+var verifier = new WindowsSignatureVerifier();
+var cmd = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+var unsignedFile = Path.Combine(Path.GetTempPath(), "rm-unsigned-" + Guid.NewGuid().ToString("N") + ".exe");
+File.WriteAllText(unsignedFile, "not a real executable");
+try
+{
+    if (verifier.IsSigned(unsignedFile) == true) throw new InvalidOperationException("An unsigned file was reported as signed.");
+    Console.WriteLine($"OK signature check: system dll={verifier.IsSigned(cmd)?.ToString() ?? "undetermined"}, plain file={verifier.IsSigned(unsignedFile)?.ToString() ?? "undetermined"}");
+}
+finally { File.Delete(unsignedFile); }

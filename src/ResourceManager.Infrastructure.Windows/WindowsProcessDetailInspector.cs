@@ -6,7 +6,7 @@ using ResourceManager.Core;
 namespace ResourceManager.Infrastructure.Windows;
 
 /// <summary>Expensive file and module inspection, only run after the user requests it.</summary>
-public sealed class WindowsProcessDetailInspector : IProcessDetailInspector
+public sealed class WindowsProcessDetailInspector(ISignatureVerifier? signatures = null) : IProcessDetailInspector
 {
     public async ValueTask<string> InspectAsync(ProcessSnapshot snapshot, CancellationToken cancellationToken = default)
     {
@@ -29,7 +29,8 @@ public sealed class WindowsProcessDetailInspector : IProcessDetailInspector
             report.AppendLine($"Company             {Text(version.CompanyName)}");
             report.AppendLine($"Product             {Text(version.ProductName)}");
             report.AppendLine($"File version        {Text(version.FileVersion)}");
-            report.AppendLine("Signature trust     Not verified by this inspector");
+            report.AppendLine("Signature trust     " + (signatures?.IsSigned(path) switch
+            { true => "Trusted Authenticode signature (offline check)", false => "Unsigned or not trusted", _ => "Could not be determined" }));
 
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
                 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
