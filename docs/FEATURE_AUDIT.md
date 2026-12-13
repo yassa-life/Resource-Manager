@@ -43,3 +43,9 @@ Lean mode samples resources every 4 seconds, process/network tables every 10 sec
 
 The signed elevated broker, production installer/uninstaller and rollback receipts, signature/hash-verified update pipeline, background collector, capture driver, IPv6 and per-process network rates, Defender integration, trained local model, process ancestry/user/command-line completeness, persistent action audit, exports, comprehensive disk allocation accounting and full accessibility testing are still outstanding. Certificates, driver signing and clean Windows 10/11 x64/ARM64 validation cannot be substituted by interface buttons.
 
+## Recent additions (verified by build, unit tests, smoke run and a startup check)
+
+- Authenticode verification (offline `WinVerifyTrust`) feeds the risk rules for the 12 assessed processes and the deep-inspect report. Smoke test confirms a system DLL is trusted and a plain file is not. No publisher name extraction or revocation checks yet.
+- Process close (graceful), suspend and resume with the same protected-process and PID-reuse guards as terminate. Smoke test suspends and resumes a disposable child process.
+- In-app alerts for sustained CPU (90% for 3 samples) and newly opened listening ports. Thresholds are fixed; there are no OS toast notifications yet.
+- GitHub Actions workflow builds, runs unit tests and the smoke project on Windows.
