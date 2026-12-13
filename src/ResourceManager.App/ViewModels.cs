@@ -23,6 +23,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private readonly IProcessDetailInspector _processDetails;
     private readonly IComponentManager _componentManager;
     private readonly ISignatureVerifier? _signatures;
+    private readonly AlertEvaluator _alertRules = new();
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _scan;
     private CancellationTokenSource? _deepInspect;
@@ -73,6 +74,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public RangeObservableCollection<NetworkFlow> ServiceNetworkFlows { get; } = [];
     public RangeObservableCollection<NetworkFlow> ProcessNetworkFlows { get; } = [];
     public ObservableCollection<double> EndpointCounts { get; } = [];
+    public ObservableCollection<Alert> Alerts { get; } = [];
+    public string AlertSummary => Alerts.Count == 0 ? "no alerts this session" : $"{Alerts.Count} alert(s) this session";
     public ObservableCollection<ResourceSample> RecentSamples { get; } = [];
 
     public ResourceSample? Current { get => _current; private set => Set(ref _current, value); }
@@ -275,6 +278,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                         SelectedNetworkFlow = selected is null ? null : VisibleNetworkFlows.FirstOrDefault(f =>
                             f.Pid == selected.Pid && f.Protocol == selected.Protocol &&
                             f.LocalEndpoint == selected.LocalEndpoint && f.RemoteEndpoint == selected.RemoteEndpoint);
+                    }
+                    if (processDue || networkDue)
+                    {
+                        var raised = (processDue ? _alertRules.EvaluateProcesses(processList, now) : [])
+                            .Concat(networkDue ? _alertRules.EvaluateListeners(flowList, now) : []);
+                        foreach (var alert in raised) Alerts.Insert(0, alert);
+                        while (Alerts.Count > 50) Alerts.RemoveAt(Alerts.Count - 1);
+                        OnPropertyChanged(nameof(AlertSummary));
                     }
                     if (serviceDue)
                     {

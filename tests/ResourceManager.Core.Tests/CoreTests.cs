@@ -55,4 +55,27 @@ public class CoreTests
         Assert.Contains("\"'=cmd", csv);
         Assert.Contains("\"a\"\"b\"", csv);
     }
+
+    private static ProcessSnapshot Proc(double cpu) => new(new(1, DateTimeOffset.UnixEpoch), "busy", null, null, null, cpu, 0, 0, 1, 1, null, null, null, null, DateTimeOffset.Now);
+
+    [Fact]
+    public void SustainedCpuAlertFiresOncePerStreak()
+    {
+        var rules = new AlertEvaluator(90, 3);
+        var counts = Enumerable.Range(0, 5).Select(_ => rules.EvaluateProcesses([Proc(95)], DateTimeOffset.Now).Count).ToArray();
+        Assert.Equal([0, 0, 1, 0, 0], counts);
+        rules.EvaluateProcesses([Proc(10)], DateTimeOffset.Now); // streak resets
+        Assert.Equal(0, rules.EvaluateProcesses([Proc(95)], DateTimeOffset.Now).Count);
+    }
+
+    [Fact]
+    public void NewListenerAlertsButBaselineDoesNot()
+    {
+        NetworkFlow Listen(int port) => new("TCP", "0.0.0.0", port, "*", 0, "Listen", 9, "srv", DateTimeOffset.Now);
+        var rules = new AlertEvaluator();
+        Assert.Empty(rules.EvaluateListeners([Listen(80)], DateTimeOffset.Now));
+        Assert.Empty(rules.EvaluateListeners([Listen(80)], DateTimeOffset.Now));
+        var alert = Assert.Single(rules.EvaluateListeners([Listen(80), Listen(4444)], DateTimeOffset.Now));
+        Assert.Contains("4444", alert.Detail);
+    }
 }
