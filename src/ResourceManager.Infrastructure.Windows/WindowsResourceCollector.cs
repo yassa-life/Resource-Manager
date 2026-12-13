@@ -8,6 +8,7 @@ public sealed class WindowsResourceCollector : IResourceCollector
     private ulong _previousIdle;
     private ulong _previousKernel;
     private ulong _previousUser;
+    private bool _primed;
     public CollectorState State { get; private set; } = CollectorState.Active;
 
     public ValueTask<ResourceSample> CaptureAsync(CancellationToken cancellationToken = default)
@@ -37,6 +38,7 @@ public sealed class WindowsResourceCollector : IResourceCollector
         _previousIdle = currentIdle;
         _previousKernel = currentKernel;
         _previousUser = currentUser;
+        if (!_primed) { _primed = true; return 0; } // first delta spans since boot, not a real sample
         return total == 0 ? 0 : Math.Clamp((total - idleDelta) * 100d / total, 0, 100);
     }
 
