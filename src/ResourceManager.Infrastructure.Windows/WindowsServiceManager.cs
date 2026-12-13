@@ -28,11 +28,18 @@ public sealed class WindowsServiceManager : IServiceCollector, IServiceControlle
             var buffer = Marshal.AllocHGlobal(size);
             try
             {
-                resume = 0;
-                if (!EnumServicesStatusExW(handle, 0, 0x30, 0x03, buffer, size, out _, out var count, ref resume, null))
+                var count = 0;
+                for (var attempt = 0; ; attempt++)
                 {
-                    State = CollectorState.Failed;
-                    return ValueTask.FromResult<IReadOnlyList<ServiceRecord>>([]);
+                    resume = 0;
+                    if (EnumServicesStatusExW(handle, 0, 0x30, 0x03, buffer, size, out needed, out count, ref resume, null)) break;
+                    if (attempt >= 2 || Marshal.GetLastWin32Error() != 234) // ERROR_MORE_DATA: services were added meanwhile
+                    {
+                        State = CollectorState.Failed;
+                        return ValueTask.FromResult<IReadOnlyList<ServiceRecord>>([]);
+                    }
+                    size = needed + 16 * 1024;
+                    buffer = Marshal.ReAllocHGlobal(buffer, size);
                 }
                 var results = new List<ServiceRecord>(count);
                 var rowSize = Marshal.SizeOf<EnumServiceStatusProcess>();
