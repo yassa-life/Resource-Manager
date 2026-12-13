@@ -89,7 +89,9 @@
           <Border Grid.Row="1" Classes="notice"><TextBlock Text="PORTABLE VISIBILITY · Live IPv4/IPv6 TCP endpoints and bound UDP ports. These are endpoints, not HTTP request counts. Capture of short-lived flows needs an enhanced collector." TextWrapping="Wrap"/></Border>
           <TextBox Grid.Row="2" PlaceholderText="search process, ip, port, protocol · port:8080 or pid:123 for an exact match" Text="{Binding NetworkSearch, Mode=TwoWay}"/>
           <Grid Grid.Row="3" IsVisible="{Binding ShowDiagrams}" ColumnDefinitions="1*,2*" ColumnSpacing="12">
-            <Border Classes="card"><StackPanel Spacing="8"><TextBlock Classes="eyebrow" Text="endpoint count / recent captures"/><local:EndpointHistoryControl Height="90" Items="{Binding EndpointCounts}"/><TextBlock Classes="muted" Text="{Binding NetworkSummary}" TextWrapping="Wrap"/></StackPanel></Border>
+            <Border Classes="card"><StackPanel Spacing="8"><TextBlock Classes="eyebrow" Text="endpoint count / recent captures"/><local:EndpointHistoryControl Height="90" Items="{Binding EndpointCounts}"/><TextBlock Classes="muted" Text="{Binding NetworkSummary}" TextWrapping="Wrap"/>
+              <TextBlock Classes="eyebrow" Text="top talkers · tcp payload"/><TextBlock Classes="muted" Text="{Binding NetworkRateStatus}" TextWrapping="Wrap"/>
+              <ItemsControl ItemsSource="{Binding NetworkRates}"><ItemsControl.ItemTemplate><DataTemplate><Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10"><TextBlock Text="{Binding ProcessName}"/><TextBlock Grid.Column="1" Classes="muted" Text="{Binding InText, StringFormat='↓ {0}'}"/><TextBlock Grid.Column="2" Classes="muted" Text="{Binding OutText, StringFormat='↑ {0}'}"/></Grid></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></StackPanel></Border>
             <Border Grid.Column="1" Classes="card"><StackPanel Spacing="6"><TextBlock Classes="eyebrow" Text="connection map / first filtered endpoints"/><local:NetworkMapControl Height="132" Items="{Binding VisibleNetworkFlows}" FlowSelected="NetworkMap_FlowSelected"/></StackPanel></Border>
           </Grid>
           <Grid Grid.Row="4" ColumnDefinitions="*,320" ColumnSpacing="12">

@@ -23,7 +23,7 @@ public partial class App : Application
                 new WindowsResourceCollector(), new WindowsProcessCollector(), new WindowsNetworkCollector(),
                 serviceManager, serviceManager,
                 new WindowsDiskScanner(), new WindowsFolderRelationshipScanner(), new LocalThreatAnalyzer(), history,
-                new WindowsProcessController(), new WindowsProcessDetailInspector(signatures), new LocalComponentManager(), signatures);
+                new WindowsProcessController(), new WindowsProcessDetailInspector(signatures), new LocalComponentManager(), signatures, new WindowsTcpRateCollector());
             var inspectPath = desktop.Args is ["--inspect", var path, ..] ? path : null;
             desktop.MainWindow = new MainWindow { DataContext = viewModel, InitialInspectPath = inspectPath };
             desktop.Exit += async (_, _) => await viewModel.DisposeAsync();

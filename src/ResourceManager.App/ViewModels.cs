@@ -24,6 +24,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private readonly IComponentManager _componentManager;
     private readonly ISignatureVerifier? _signatures;
     private readonly AlertEvaluator _alertRules = new();
+    private readonly NetworkRateTracker _rateTracker = new();
+    private readonly INetworkRateCollector? _rates;
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _scan;
     private CancellationTokenSource? _deepInspect;
@@ -75,6 +77,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public RangeObservableCollection<NetworkFlow> ProcessNetworkFlows { get; } = [];
     public ObservableCollection<double> EndpointCounts { get; } = [];
     public ObservableCollection<Alert> Alerts { get; } = [];
+    public RangeObservableCollection<ProcessNetworkRate> NetworkRates { get; } = [];
+    public string NetworkRateStatus => _rates?.StatusMessage ?? "per-process rates unavailable";
     public string AlertSummary => Alerts.Count == 0 ? "no alerts this session" : $"{Alerts.Count} alert(s) this session";
     public ObservableCollection<ResourceSample> RecentSamples { get; } = [];
 
@@ -168,9 +172,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         IServiceCollector services, IServiceController serviceController,
         IDiskScanner disk, IFolderRelationshipScanner folders, IThreatAnalyzer threats,
         IHistoryRepository history, IProcessController controller, IProcessDetailInspector processDetails,
-        IComponentManager componentManager, ISignatureVerifier? signatures = null)
+        IComponentManager componentManager, ISignatureVerifier? signatures = null, INetworkRateCollector? rates = null)
     {
-        _signatures = signatures;
+        _signatures = signatures; _rates = rates;
         _resources = resources; _processes = processes; _network = network; _services = services;
         _serviceController = serviceController; _disk = disk;
         _folders = folders; _threats = threats; _history = history; _controller = controller;
@@ -199,6 +203,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             IReadOnlyList<ProcessSnapshot> processList = [];
             IReadOnlyList<NetworkFlow> flowList = [];
             IReadOnlyList<ServiceRecord> serviceList = [];
+            IReadOnlyList<ProcessNetworkRate> rateList = [];
             IReadOnlyList<ThreatFinding> findings = [];
             var nextProcess = DateTimeOffset.MinValue;
             var nextNetwork = DateTimeOffset.MinValue;
@@ -232,6 +237,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                 if (networkDue)
                 {
                     flowList = await Task.Run(async () => await _network.CaptureAsync(token), token).ConfigureAwait(false);
+                    if (_rates is not null)
+                        rateList = _rateTracker.Update(await Task.Run(() => _rates.Capture(token), token).ConfigureAwait(false), now);
                     nextNetwork = now.AddSeconds(activityInterval);
                 }
                 if (serviceDue)
@@ -275,6 +282,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                         RefreshRelatedFlows();
                         OnPropertyChanged(nameof(NetworkSummary));
                         OnPropertyChanged(nameof(NetworkCollectorStatus));
+                        Replace(NetworkRates, rateList.Where(r => r.Total >= 1).Take(10));
+                        OnPropertyChanged(nameof(NetworkRateStatus));
                         SelectedNetworkFlow = selected is null ? null : VisibleNetworkFlows.FirstOrDefault(f =>
                             f.Pid == selected.Pid && f.Protocol == selected.Protocol &&
                             f.LocalEndpoint == selected.LocalEndpoint && f.RemoteEndpoint == selected.RemoteEndpoint);

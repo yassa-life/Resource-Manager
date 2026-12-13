@@ -78,4 +78,16 @@ public class CoreTests
         var alert = Assert.Single(rules.EvaluateListeners([Listen(80), Listen(4444)], DateTimeOffset.Now));
         Assert.Contains("4444", alert.Detail);
     }
+
+    [Fact]
+    public void RateTrackerSumsConnectionsPerProcessAndSkipsNewOrResetConnections()
+    {
+        var tracker = new NetworkRateTracker();
+        var t0 = DateTimeOffset.Now;
+        Assert.Empty(tracker.Update([new("a", 7, "app", 1000, 0)], t0)); // no baseline yet
+        var rates = tracker.Update([new("a", 7, "app", 3000, 500), new("b", 7, "app", 9999, 9999), new("c", 8, "other", 1, 1)], t0.AddSeconds(2));
+        var app = Assert.Single(rates);
+        Assert.Equal((1000d, 250d), (app.BytesInPerSecond, app.BytesOutPerSecond));
+        Assert.Empty(tracker.Update([new("a", 7, "app", 10, 10)], t0.AddSeconds(4))); // counter went backwards
+    }
 }

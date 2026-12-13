@@ -111,3 +111,8 @@ try
     Console.WriteLine("OK suspend/resume on a disposable child process; protected process rejected");
 }
 finally { sleeper.Kill(true); }
+var rateCollector = new WindowsTcpRateCollector();
+var rateSample = rateCollector.Capture();
+if (rateCollector.State == CollectorState.Active && rateSample.Count == 0 && flows.Any(f => f.Protocol == "TCP" && f.State == "Established"))
+    throw new InvalidOperationException("Rate collector claims to be active but measured no established connection.");
+Console.WriteLine($"OK network rates: {rateCollector.State} · {rateCollector.StatusMessage}");
