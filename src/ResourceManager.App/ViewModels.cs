@@ -292,12 +292,20 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                 });
                 if (historyAvailable && !PrivateSession && now >= nextHistory)
                 {
-                    await _history.AppendAsync(resource, token).ConfigureAwait(false);
-                    nextHistory = now.AddSeconds(historyInterval);
-                    if (now >= nextPrune)
+                    try
                     {
-                        await _history.PruneAsync(TimeSpan.FromDays(7), 1_073_741_824, token).ConfigureAwait(false);
-                        nextPrune = now.AddMinutes(15);
+                        await _history.AppendAsync(resource, token).ConfigureAwait(false);
+                        nextHistory = now.AddSeconds(historyInterval);
+                        if (now >= nextPrune)
+                        {
+                            await _history.PruneAsync(TimeSpan.FromDays(7), 1_073_741_824, token).ConfigureAwait(false);
+                            nextPrune = now.AddMinutes(15);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+                    {
+                        historyAvailable = false; // a full disk or locked database must not stop live monitoring
+                        await Dispatcher.UIThread.InvokeAsync(() => Status = "History write failed; monitoring continues in memory.");
                     }
                 }
                 await Task.Delay(TimeSpan.FromSeconds(resourceInterval), token).ConfigureAwait(false);
