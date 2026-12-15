@@ -4,6 +4,7 @@
 **/obj/
 Data/
 artifacts/
+docs/screenshots/
 .vs/
 *.user
 *.suo
