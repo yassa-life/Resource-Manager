@@ -69,7 +69,10 @@ public partial class MainWindow : Window
     }
 
     private void CancelScan_Click(object? sender, RoutedEventArgs e) => ViewModel.CancelScan();
-    private void OpenCapabilities_Click(object? sender, RoutedEventArgs e) => MainTabs.SelectedIndex = 8;
+    private void OpenCapabilities_Click(object? sender, RoutedEventArgs e) => MainTabs.SelectedIndex = 9;
+    private async void RescanPersistence_Click(object? sender, RoutedEventArgs e) => await ViewModel.ScanPersistenceAsync();
+    private void PersistenceGrid_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    { if (sender is DataGrid { SelectedItem: PersistenceItem item }) ViewModel.SelectedPersistence = item; }
     private void ProcessGrid_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     { if (sender is DataGrid { SelectedItem: ProcessSnapshot item }) ViewModel.SelectedProcess = item; }
     private void NetworkGrid_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -236,7 +239,7 @@ public partial class MainWindow : Window
         var vm = ViewModel;
         ExportTable? table = MainTabs.SelectedIndex switch
         {
-            0 or 7 => new("resource samples", ["timestamp", "cpu_percent", "memory_used_bytes", "memory_total_bytes"],
+            0 or 8 => new("resource samples", ["timestamp", "cpu_percent", "memory_used_bytes", "memory_total_bytes"],
                 vm.RecentSamples.Select(r => Row(r.Timestamp, r.CpuPercent, r.PhysicalMemoryUsed, r.PhysicalMemoryTotal)).ToArray()),
             1 => new("filtered processes", ["pid", "started", "name", "path", "cpu_percent", "working_set_bytes", "threads", "handles"],
                 vm.VisibleProcesses.Select(p => Row(p.Pid, p.Identity.StartTime, p.Name, p.ExecutablePath, p.CpuPercent, p.WorkingSetBytes, p.ThreadCount, p.HandleCount)).ToArray()),
@@ -251,6 +254,8 @@ public partial class MainWindow : Window
                 vm.VisibleDiskEntries.Select(d => Row(d.Path, d.LogicalBytes, d.PhysicalBytes, d.ModifiedAt)).ToArray()),
             6 => new("security findings", ["pid", "process", "score", "severity", "confidence", "evidence"],
                 vm.Findings.Select(f => Row(f.Process.Pid, f.ProcessName, f.Score, f.Severity, f.Confidence, f.Explanation)).ToArray()),
+            7 => new("startup entries", ["source", "name", "location", "command", "file", "score", "severity", "signed", "reasons"],
+                vm.PersistenceItems.Select(i => Row(i.Entry.Source, i.Entry.Name, i.Entry.Location, i.Entry.Command, i.Entry.ImagePath, i.Score, i.Severity, i.IsSigned, i.Explanation)).ToArray()),
             _ => null
         };
         if (table is null) { await Notice("Select a data view", "Open processes, network, services, folders, disk, security or history to export its current rows."); return; }

@@ -90,4 +90,42 @@ public class CoreTests
         Assert.Equal((1000d, 250d), (app.BytesInPerSecond, app.BytesOutPerSecond));
         Assert.Empty(tracker.Update([new("a", 7, "app", 10, 10)], t0.AddSeconds(4))); // counter went backwards
     }
+
+    private static ProcessSnapshot Proc(int pid, int? parent, string name, int startSecond) =>
+        new(new(pid, new DateTimeOffset(2026, 1, 1, 0, 0, startSecond, TimeSpan.Zero)), name, null, null, parent, 0, 0, 0, 0, 0, null, null, null, null, DateTimeOffset.Now);
+
+    [Fact]
+    public void ProcessTreeNestsChildrenAndIgnoresReusedParentPid()
+    {
+        var rows = ProcessTree.Flatten([Proc(1, null, "root", 0), Proc(2, 1, "child", 1), Proc(3, 2, "grandchild", 2),
+            Proc(4, 3, "reused", 1), // claims parent 3, but 3 started after it, so the PID was reused
+            Proc(5, 5, "self", 0)]);
+        Assert.Equal(5, rows.Count);
+        Assert.Equal(0, rows.Single(r => r.Process.Name == "reused").Depth);
+        Assert.Equal(0, rows.Single(r => r.Process.Name == "self").Depth);
+        Assert.Equal(2, rows.Single(r => r.Process.Name == "grandchild").Depth);
+    }
+
+    [Fact]
+    public void PersistenceRulesFlagHiddenScriptRunningFromTemp()
+    {
+        var entry = new PersistenceEntry(PersistenceSource.RunKey, "x", "HKCU", @"powershell -w hidden -enc AAAA", @"C:\Users\a\AppData\Local\Temp\x.ps1");
+        var item = PersistenceRules.Assess(entry, false, true);
+        Assert.True(item.Severity >= RiskSeverity.High, item.Score.ToString());
+    }
+
+    [Fact]
+    public void PersistenceRulesTrustSignedProgramFiles()
+    {
+        var entry = new PersistenceEntry(PersistenceSource.AutoService, "svc", "HKLM", @"""C:\Program Files\App\app.exe"" -k net", @"C:\Program Files\App\app.exe");
+        Assert.Equal(RiskSeverity.Informational, PersistenceRules.Assess(entry, true, true).Severity);
+    }
+
+    [Fact]
+    public void ExtractImageHandlesQuotesAndSpaces()
+    {
+        Assert.Equal(@"C:\Program Files\a b\x.exe", PersistenceRules.ExtractImage(@"""C:\Program Files\a b\x.exe"" /s"));
+        Assert.Equal(@"C:\nowhere\y.exe", PersistenceRules.ExtractImage(@"C:\nowhere\y.exe -k z"));
+        Assert.Null(PersistenceRules.ExtractImage("  "));
+    }
 }

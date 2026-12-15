@@ -27,6 +27,9 @@ public sealed record ProcessSnapshot(
     public int Pid => Identity.Pid;
     public string CpuText => $"{CpuPercent:N1}%";
     public string MemoryText => ByteSize.Format(WorkingSetBytes);
+    /// <summary>Nesting level when shown as a parent/child tree; 0 in the flat list.</summary>
+    public int TreeDepth { get; init; }
+    public string TreeName => TreeDepth == 0 ? Name : new string(' ', TreeDepth * 3) + "└ " + Name;
 }
 
 public sealed record ResourceSample(

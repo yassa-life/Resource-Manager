@@ -26,6 +26,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private readonly AlertEvaluator _alertRules = new();
     private readonly NetworkRateTracker _rateTracker = new();
     private readonly INetworkRateCollector? _rates;
+    private readonly IPersistenceScanner? _persistence;
+    private readonly IOpenFileScanner? _openFiles;
+    private HashSet<string>? _persistenceBaseline;
+    private PersistenceItem? _selectedPersistence;
+    private bool _showProcessTree, _includeOpenFiles, _isPersistenceScanning;
+    private string _persistenceStatus = "Not scanned yet.";
+    private string _openFileStatus = "Open files are not included. Tick the box to also find files held open by running programs.";
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _scan;
     private CancellationTokenSource? _deepInspect;
@@ -73,6 +80,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public RangeObservableCollection<FolderRelationship> FolderRelationships { get; } = [];
     public RangeObservableCollection<ThreatFinding> Findings { get; } = [];
     public RangeObservableCollection<ComponentManifest> Components { get; } = [];
+    public RangeObservableCollection<PersistenceItem> PersistenceItems { get; } = [];
     public RangeObservableCollection<NetworkFlow> ServiceNetworkFlows { get; } = [];
     public RangeObservableCollection<NetworkFlow> ProcessNetworkFlows { get; } = [];
     public ObservableCollection<double> EndpointCounts { get; } = [];
@@ -90,6 +98,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public FolderRelationship? SelectedFolderRelationship { get => _selectedFolderRelationship; set { Set(ref _selectedFolderRelationship, value); OnPropertyChanged(nameof(FolderTechnicalDetails)); if (value is not null) InspectorDetails = FolderTechnicalDetails; } }
     public ThreatFinding? SelectedFinding { get => _selectedFinding; set { Set(ref _selectedFinding, value); OnPropertyChanged(nameof(FindingTechnicalDetails)); if (value is not null) InspectorDetails = FindingTechnicalDetails; } }
     public ResourceSample? SelectedResourceSample { get => _selectedResourceSample; set { Set(ref _selectedResourceSample, value); OnPropertyChanged(nameof(ResourceTechnicalDetails)); if (value is not null) InspectorDetails = ResourceTechnicalDetails; } }
+    public PersistenceItem? SelectedPersistence { get => _selectedPersistence; set { Set(ref _selectedPersistence, value); OnPropertyChanged(nameof(PersistenceTechnicalDetails)); } }
+    public bool ShowProcessTree { get => _showProcessTree; set { Set(ref _showProcessTree, value); ApplyProcessFilter(); } }
+    public bool IncludeOpenFiles { get => _includeOpenFiles; set => Set(ref _includeOpenFiles, value); }
+    public bool IsPersistenceScanning { get => _isPersistenceScanning; private set => Set(ref _isPersistenceScanning, value); }
+    public string PersistenceStatus { get => _persistenceStatus; private set => Set(ref _persistenceStatus, value); }
+    public string OpenFileStatus { get => _openFileStatus; private set => Set(ref _openFileStatus, value); }
+    public string PersistenceTechnicalDetails => SelectedPersistence is not { } i ? "Select an entry to see why it was scored this way." :
+        $"ENTRY\nName                {i.Entry.Name}\nSource              {i.Entry.Source}\nLocation            {i.Entry.Location}\nCommand             {i.Entry.Command}\nFile                {Field(i.Entry.ImagePath)}\nSignature           {(i.IsSigned is null ? "Not determined" : i.IsSigned.Value ? "Trusted" : "Unsigned or untrusted")}\n\nASSESSMENT\nScore               {i.Score}/100\nSeverity            {i.Severity}\n\nWHY\n{(i.Reasons.Count == 0 ? "Nothing unusual in the available evidence." : string.Join("\n", i.Reasons.Select(r => "• " + r)))}\n\nA score is a prompt to look, not a malware verdict. Many legitimate programs start with Windows.";
     public string InspectorDetails { get => _inspectorDetails; private set => Set(ref _inspectorDetails, value); }
     public string DeepProcessDetails { get => _deepProcessDetails; private set => Set(ref _deepProcessDetails, value); }
     public string Status { get => _status; private set => Set(ref _status, value); }
@@ -152,13 +168,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public string DiskTotal => ByteSize.Format(DiskEntries.Where(x => !x.IsDirectory).Sum(x => x.LogicalBytes));
     public string DiskCount => $"{DiskEntries.Count(x => !x.IsDirectory):N0} files";
     public string ProcessTechnicalDetails => SelectedProcess is not { } p ? "Select a process to inspect it." :
-        $"IDENTITY\nPID                 {p.Pid}\nStarted             {p.Identity.StartTime:yyyy-MM-dd HH:mm:ss zzz}\nObserved            {p.ObservedAt:yyyy-MM-dd HH:mm:ss zzz}\nParent PID          {Field(p.ParentPid?.ToString())}\nUser                {Field(p.User)}\nArchitecture        {Field(p.Architecture)}\n\nEXECUTABLE\nName                {p.Name}\nPath                {Field(p.ExecutablePath)}\nCommand line        {Field(p.CommandLine)}\nPublisher           {Field(p.Publisher)}\nSignature           {(p.IsSigned is null ? "Not checked" : p.IsSigned.Value ? "Signed" : "Unsigned")}\n\nRESOURCES\nCPU                 {p.CpuPercent:N1}%\nWorking set         {ByteSize.Format(p.WorkingSetBytes)}\nPrivate memory      {ByteSize.Format(p.PrivateBytes)}\nThreads             {p.ThreadCount}\nHandles             {p.HandleCount}\n\nRELATIONSHIPS\nNetwork endpoints   {NetworkFlows.Count(f => f.Pid == p.Pid)}\nHosted services     {Services.Count(s => s.ProcessId == p.Pid)}\n\nLIMITS\nGPU and disk I/O are not collected. Use deep inspect for the executable hash and loaded modules.";
+        $"IDENTITY\nPID                 {p.Pid}\nStarted             {p.Identity.StartTime:yyyy-MM-dd HH:mm:ss zzz}\nObserved            {p.ObservedAt:yyyy-MM-dd HH:mm:ss zzz}\nParent              {(p.ParentPid is { } parentPid ? $"{parentPid} {Processes.FirstOrDefault(x => x.Pid == parentPid && x.Identity.StartTime <= p.Identity.StartTime)?.Name}".TrimEnd() : "Not collected")}\nUser                {Field(p.User)}\nArchitecture        {Field(p.Architecture)}\n\nEXECUTABLE\nName                {p.Name}\nPath                {Field(p.ExecutablePath)}\nCommand line        {Field(p.CommandLine)}\nPublisher           {Field(p.Publisher)}\nSignature           {(p.IsSigned is null ? "Not checked" : p.IsSigned.Value ? "Signed" : "Unsigned")}\n\nRESOURCES\nCPU                 {p.CpuPercent:N1}%\nWorking set         {ByteSize.Format(p.WorkingSetBytes)}\nPrivate memory      {ByteSize.Format(p.PrivateBytes)}\nThreads             {p.ThreadCount}\nHandles             {p.HandleCount}\n\nRELATIONSHIPS\nNetwork endpoints   {NetworkFlows.Count(f => f.Pid == p.Pid)}\nHosted services     {Services.Count(s => s.ProcessId == p.Pid)}\n\nLIMITS\nGPU and disk I/O are not collected. Use deep inspect for the executable hash and loaded modules.";
     public string NetworkTechnicalDetails => SelectedNetworkFlow is not { } f ? "Select an endpoint to inspect it." :
         $"OWNER\nProcess             {f.ProcessName}\nPID                 {f.Pid}\n\nENDPOINT\nProtocol            {f.Protocol}\nLocal               {f.LocalEndpoint}\nRemote              {f.RemoteEndpoint}\nState               {f.State}\nObserved            {f.ObservedAt:yyyy-MM-dd HH:mm:ss zzz}\n\nINTERPRETATION\n{f.Explanation}\n\nLIMITS\nAn endpoint is not an HTTP request. Bytes, packets, DNS history and encrypted content are not captured here.";
     public string ServiceTechnicalDetails => SelectedService is not { } s ? "Select a service to inspect it." :
         $"SERVICE\nDisplay name        {s.DisplayName}\nSystem name         {s.Name}\nStatus              {s.Status}\nStartup             {s.StartType}\nHosting PID         {Field(s.ProcessId?.ToString())}\nExecutable          {Field(Processes.FirstOrDefault(p => p.Pid == s.ProcessId)?.ExecutablePath)}\n\nA hosting PID can contain multiple services. Windows may require administrator rights for control actions.";
     public string FolderTechnicalDetails => SelectedFolderRelationship is not { } r ? "Select a relationship to inspect it." :
-        $"RELATIONSHIP\nKind                {r.Kind}\nConfidence          {r.Confidence}\nProcess             {r.ProcessName}\nPID                 {r.Process.Pid}\nStarted             {r.Process.StartTime:yyyy-MM-dd HH:mm:ss zzz}\nMatched path        {r.Path}\n\nOpen-file handles are not enumerated in this build.";
+        $"RELATIONSHIP\nKind                {r.Kind}\nConfidence          {r.Confidence}\nProcess             {r.ProcessName}\nPID                 {r.Process.Pid}\nStarted             {r.Process.StartTime:yyyy-MM-dd HH:mm:ss zzz}\nMatched path        {r.Path}\n\nOpen files are only listed when the open-files option was ticked for the scan.";
     public string DiskTechnicalDetails => SelectedDiskEntry is not { } d ? "Select a file or treemap tile to inspect it." :
         $"FILE\nName                {d.Name}\nPath                {d.Path}\nType                {Field(d.Extension)}\nModified            {d.ModifiedAt:yyyy-MM-dd HH:mm:ss zzz}\nLogical size        {ByteSize.Format(d.LogicalBytes)}\nPhysical estimate   {ByteSize.Format(d.PhysicalBytes)}\nAccess denied       {d.AccessDenied}\n\nPhysical size is estimated; hard links, sparse files and compression need deeper accounting.";
     public string FindingTechnicalDetails => SelectedFinding is not { } f ? "Select a finding to inspect its evidence." :
@@ -172,9 +188,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         IServiceCollector services, IServiceController serviceController,
         IDiskScanner disk, IFolderRelationshipScanner folders, IThreatAnalyzer threats,
         IHistoryRepository history, IProcessController controller, IProcessDetailInspector processDetails,
-        IComponentManager componentManager, ISignatureVerifier? signatures = null, INetworkRateCollector? rates = null)
+        IComponentManager componentManager, ISignatureVerifier? signatures = null, INetworkRateCollector? rates = null,
+        IPersistenceScanner? persistence = null, IOpenFileScanner? openFiles = null)
     {
-        _signatures = signatures; _rates = rates;
+        _signatures = signatures; _rates = rates; _persistence = persistence; _openFiles = openFiles;
         _resources = resources; _processes = processes; _network = network; _services = services;
         _serviceController = serviceController; _disk = disk;
         _folders = folders; _threats = threats; _history = history; _controller = controller;
@@ -182,6 +199,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         LoadPreferences();
         RefreshComponents();
         _ = RunAsync(_lifetime.Token);
+        _ = ScanPersistenceAsync();
     }
 
     private async Task RunAsync(CancellationToken token)
@@ -395,13 +413,50 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         try
         {
             Status = $"Finding processes related to {path}…";
-            var results = await Task.Run(async () => await _folders.ScanAsync(path, _lifetime.Token));
+            var results = (await Task.Run(async () => await _folders.ScanAsync(path, _lifetime.Token))).ToList();
+            if (IncludeOpenFiles && _openFiles is not null)
+            {
+                Status = $"Looking for files held open under {path}…";
+                results.AddRange(await _openFiles.ScanAsync(path, _lifetime.Token));
+                OpenFileStatus = _openFiles.LastCoverage;
+            }
             Replace(FolderRelationships, results);
-            Status = $"Found {FolderRelationships.Count} executable or loaded-module relationships";
+            Status = $"Found {FolderRelationships.Count} relationships ({FolderRelationships.Count(r => r.Kind == FolderRelationshipKind.OpenFile)} open files)";
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Status = $"Folder inspection failed: {ex.Message}"; }
         finally { IsFolderScanning = false; }
+    }
+
+    public async Task ScanPersistenceAsync()
+    {
+        if (_persistence is null || IsPersistenceScanning) return;
+        IsPersistenceScanning = true;
+        PersistenceStatus = "Scanning startup entries…";
+        try
+        {
+            var items = await Task.Run(async () =>
+            {
+                var entries = await _persistence.ScanAsync(_lifetime.Token);
+                return entries.Select(e =>
+                {
+                    var image = e.ImagePath;
+                    var exists = image is not null && File.Exists(image);
+                    return PersistenceRules.Assess(e, exists ? _signatures?.IsSigned(image) : null, exists);
+                }).ToList();
+            }, _lifetime.Token);
+            // First scan sets the baseline; later scans flag anything that was not there before.
+            var keys = items.Select(i => i.Key).ToHashSet();
+            var shown = _persistenceBaseline is null ? items : items.Select(i => _persistenceBaseline.Contains(i.Key) ? i : i with { IsNew = true }).ToList();
+            _persistenceBaseline ??= keys;
+            var selected = SelectedPersistence?.Key;
+            Replace(PersistenceItems, shown.OrderByDescending(i => i.IsNew).ThenByDescending(i => i.Score).ThenBy(i => i.Entry.Name, StringComparer.OrdinalIgnoreCase));
+            SelectedPersistence = PersistenceItems.FirstOrDefault(i => i.Key == selected);
+            PersistenceStatus = $"{items.Count} startup entries · {items.Count(i => i.Severity >= RiskSeverity.Medium)} worth a look · {shown.Count(i => i.IsNew)} new since the first scan · {DateTime.Now:T}";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { PersistenceStatus = $"Startup scan failed: {ex.Message}"; }
+        finally { IsPersistenceScanning = false; }
     }
 
     public Task<ActionAudit?> TerminateSelectedAsync(bool tree) => SelectedProcess is null
@@ -561,9 +616,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     {
         var query = ProcessSearch.Trim();
         var selected = SelectedProcess?.Identity;
-        Replace(VisibleProcesses, Processes.Where(p => query.Length == 0 || p.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+        var matches = Processes.Where(p => query.Length == 0 || p.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
             || p.Pid.ToString().Contains(query, StringComparison.OrdinalIgnoreCase)
-            || (p.ExecutablePath?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)));
+            || (p.ExecutablePath?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (p.CommandLine?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false));
+        Replace(VisibleProcesses, ShowProcessTree ? ProcessTree.Flatten(matches).Select(r => r.Process with { TreeDepth = r.Depth }) : matches);
         SelectedProcess = VisibleProcesses.FirstOrDefault(p => p.Identity == selected);
     }
 

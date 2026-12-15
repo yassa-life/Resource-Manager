@@ -116,3 +116,32 @@ var rateSample = rateCollector.Capture();
 if (rateCollector.State == CollectorState.Active && rateSample.Count == 0 && flows.Any(f => f.Protocol == "TCP" && f.State == "Established"))
     throw new InvalidOperationException("Rate collector claims to be active but measured no established connection.");
 Console.WriteLine($"OK network rates: {rateCollector.State} · {rateCollector.StatusMessage}");
+
+// New-feature live checks
+{
+    var probe = new WindowsProcessCollector();
+    _ = await probe.CaptureAsync();
+    var live = await probe.CaptureAsync();
+    var me = live.FirstOrDefault(p => p.Pid == Environment.ProcessId) ?? throw new InvalidOperationException("self process missing");
+    if (string.IsNullOrWhiteSpace(me.CommandLine) || me.ParentPid is null) throw new InvalidOperationException($"command line/parent not collected: '{me.CommandLine}' / {me.ParentPid}");
+    Console.WriteLine($"OK process tree data: parent {me.ParentPid}, {live.Count(p => p.CommandLine is not null)}/{live.Count} command lines, depth rows {ProcessTree.Flatten(live).Count}");
+    var startup = await new WindowsPersistenceScanner().ScanAsync();
+    Console.WriteLine($"OK persistence: {startup.Count} entries ({string.Join(", ", startup.GroupBy(e => e.Source).Select(g => $"{g.Key}={g.Count()}"))})");
+    var dir = Path.Combine(Path.GetTempPath(), "rm-openfile-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    var held = Path.Combine(dir, "held.txt");
+    var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -Command \"$f=[IO.File]::Open('{held}','Create','ReadWrite','None'); Start-Sleep 20\"") { CreateNoWindow = true })!;
+    try
+    {
+        var scanner = new WindowsOpenFileScanner();
+        FolderRelationship? hit = null;
+        for (var i = 0; i < 20 && hit is null; i++)
+        {
+            await Task.Delay(500);
+            hit = (await scanner.ScanAsync(dir)).FirstOrDefault(r => r.Process.Pid == child.Id && r.Path.EndsWith("held.txt", StringComparison.OrdinalIgnoreCase));
+        }
+        if (hit is null) throw new InvalidOperationException("open file handle not found: " + scanner.LastCoverage);
+        Console.WriteLine($"OK open files: found {hit.ProcessName} ({hit.Process.Pid}) holding {hit.Path}. {scanner.LastCoverage}");
+    }
+    finally { child.Kill(true); try { Directory.Delete(dir, true); } catch { } }
+}
