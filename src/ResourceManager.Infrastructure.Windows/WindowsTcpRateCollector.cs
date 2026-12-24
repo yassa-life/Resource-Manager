@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using ResourceManager.Core;
@@ -15,7 +14,6 @@ public sealed class WindowsTcpRateCollector : INetworkRateCollector
 {
     private const int MaxConnections = 1000;
     private const int RodSize = 96; // sizeof(TCP_ESTATS_DATA_ROD_v0) on 64-bit Windows
-    private readonly Dictionary<int, string> _names = [];
     public CollectorState State { get; private set; } = CollectorState.Active;
     public string StatusMessage { get; private set; } = "waiting for first sample";
 
@@ -34,6 +32,7 @@ public sealed class WindowsTcpRateCollector : INetworkRateCollector
             if (GetExtendedTcpTable(table, ref size, true, 2, 5, 0) != 0) return Fail(CollectorState.Failed, "TCP table unavailable");
             var count = Math.Min(Marshal.ReadInt32(table), MaxConnections);
             var denied = 0;
+            Dictionary<int, string>? names = null; // only needed once a connection is readable
             for (var i = 0; i < count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -47,7 +46,8 @@ public sealed class WindowsTcpRateCollector : INetworkRateCollector
                 if (GetPerTcpConnectionEStats(row, 1, IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0, rod, 0, RodSize) != 0) continue;
                 var pid = Marshal.ReadInt32(row, 20);
                 var key = $"{Marshal.ReadInt32(row, 4)}:{Marshal.ReadInt32(row, 8)}>{Marshal.ReadInt32(row, 12)}:{Marshal.ReadInt32(row, 16)}";
-                results.Add(new(key, pid, Name(pid), (ulong)Marshal.ReadInt64(rod, 16), (ulong)Marshal.ReadInt64(rod, 0)));
+                names ??= ProcessNames.Snapshot();
+                results.Add(new(key, pid, names.GetValueOrDefault(pid, "unavailable"), (ulong)Marshal.ReadInt64(rod, 16), (ulong)Marshal.ReadInt64(rod, 0)));
             }
             if (denied > 0) return Fail(CollectorState.PermissionLimited, "needs an administrator launch to read per-connection byte counters");
             State = CollectorState.Active;
@@ -59,13 +59,6 @@ public sealed class WindowsTcpRateCollector : INetworkRateCollector
 
     private IReadOnlyList<ConnectionBytes> Fail(CollectorState state, string message)
     { State = state; StatusMessage = message; return []; }
-
-    private string Name(int pid)
-    {
-        if (_names.TryGetValue(pid, out var name)) return name;
-        try { using var p = Process.GetProcessById(pid); name = p.ProcessName; } catch { name = "unavailable"; }
-        return _names[pid] = name;
-    }
 
     [DllImport("iphlpapi.dll")]
     private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int tableClass, uint reserved);

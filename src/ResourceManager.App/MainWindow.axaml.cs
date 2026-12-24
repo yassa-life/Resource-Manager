@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
@@ -26,15 +27,15 @@ public partial class MainWindow : Window
     private void ApplyResponsiveLayout()
     {
         var narrow = Bounds.Width < 1350;
-        OverviewLayout.ColumnDefinitions = new ColumnDefinitions(narrow ? "220,*" : "230,*,260");
-        OverviewLayout.RowDefinitions = new RowDefinitions(narrow ? "Auto,Auto,Auto" : "Auto,*");
+        OverviewLayout.ColumnDefinitions = new ColumnDefinitions(narrow ? "250,*" : "230,*,260");
+        OverviewLayout.RowDefinitions = new RowDefinitions(narrow ? "Auto,Auto,*" : "Auto,*");
+        Grid.SetRowSpan(OverviewMain, narrow ? 2 : 1); // the side cards then fill the space under the metrics
         Grid.SetRow(OverviewSide, narrow ? 2 : 1);
         Grid.SetColumn(OverviewSide, narrow ? 0 : 2);
-        Grid.SetColumnSpan(OverviewSide, narrow ? 2 : 1);
         foreach (var grid in this.GetLogicalDescendants().OfType<Grid>().Where(g => g.Classes.Contains("inspector-layout")))
         {
             var stacked = Bounds.Width < 1200;
-            grid.ColumnDefinitions = new ColumnDefinitions(stacked ? "*" : "*,360");
+            grid.ColumnDefinitions = new ColumnDefinitions(stacked ? "*" : narrow ? "*,320" : "*,360");
             grid.RowDefinitions = new RowDefinitions(stacked ? "*,190" : "*");
             if (grid.Children.Count < 2) continue;
             Grid.SetRow(grid.Children[1], stacked ? 1 : 0);
@@ -54,6 +55,38 @@ public partial class MainWindow : Window
         if (!Directory.Exists(path)) return;
         MainTabs.SelectedIndex = 4;
         await ViewModel.InspectFolderAsync(path);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled) return;
+        var search = MainTabs.SelectedIndex switch { 1 => ProcessSearchBox, 2 => NetworkSearchBox, 3 => ServiceSearchBox, _ => null };
+        if (e.Key == Key.F5) ViewModel.RefreshNow();
+        else if (e.Key == Key.Escape && search is { IsFocused: true }) search.Text = "";
+        else if (e.KeyModifiers != KeyModifiers.Control) return;
+        else if (e.Key == Key.F && search is not null) { search.Focus(); search.SelectAll(); }
+        else if (e.Key is >= Key.D1 and <= Key.D9) MainTabs.SelectedIndex = e.Key - Key.D1;
+        else return;
+        e.Handled = true;
+    }
+
+    private void OverviewProcess_DoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is not DataGrid { SelectedItem: ProcessSnapshot process }) return;
+        ViewModel.ProcessSearch = "";
+        ViewModel.SelectedProcess = process;
+        MainTabs.SelectedIndex = 1;
+    }
+
+    private void OverviewNetwork_DoubleTapped(object? sender, TappedEventArgs e)
+    { if (sender is DataGrid { SelectedItem: NetworkFlow flow }) NetworkMap_FlowSelected(sender, flow); }
+
+    private async void OpenFileLocation_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedProcess?.ExecutablePath is not { } path || !File.Exists(path))
+        { await Notice("Location unavailable", "Windows did not share this process's file path, or the file no longer exists."); return; }
+        System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"")?.Dispose();
     }
 
     private async void ScanDisk_Click(object? sender, RoutedEventArgs e)
@@ -209,6 +242,7 @@ public partial class MainWindow : Window
 
     private void NetworkMap_FlowSelected(object? sender, NetworkFlow flow)
     {
+        if (!ViewModel.VisibleNetworkFlows.Contains(flow)) ViewModel.NetworkSearch = "";
         ViewModel.SelectedNetworkFlow = flow;
         MainTabs.SelectedIndex = 2;
     }
@@ -245,8 +279,8 @@ public partial class MainWindow : Window
                 vm.VisibleProcesses.Select(p => Row(p.Pid, p.Identity.StartTime, p.Name, p.ExecutablePath, p.CpuPercent, p.WorkingSetBytes, p.ThreadCount, p.HandleCount)).ToArray()),
             2 => new("filtered network endpoints", ["observed", "pid", "process", "protocol", "ip_family", "local", "remote", "state"],
                 vm.VisibleNetworkFlows.Select(f => Row(f.ObservedAt, f.Pid, f.ProcessName, f.Protocol, f.AddressFamily, f.LocalEndpoint, f.RemoteEndpoint, f.State)).ToArray()),
-            3 => new("services", ["service", "display_name", "status", "host_pid", "startup", "host_endpoints"],
-                vm.Services.Select(s => Row(s.Name, s.DisplayName, s.Status, s.ProcessId, s.StartType,
+            3 => new("filtered services", ["service", "display_name", "status", "host_pid", "startup", "host_endpoints"],
+                vm.VisibleServices.Select(s => Row(s.Name, s.DisplayName, s.Status, s.ProcessId, s.StartType,
                     string.Join("; ", vm.NetworkFlows.Where(f => f.Pid == s.ProcessId).Select(f => $"{f.Protocol} {f.LocalEndpoint} -> {f.RemoteEndpoint}")))).ToArray()),
             4 => new("folder relationships", ["pid", "started", "process", "path", "relationship", "confidence"],
                 vm.FolderRelationships.Select(r => Row(r.Process.Pid, r.Process.StartTime, r.ProcessName, r.Path, r.Kind, r.Confidence)).ToArray()),
@@ -313,7 +347,8 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-        var close = new Button { Content = action is null ? "Close" : "Cancel" };
+        var close = new Button { Content = action is null ? "Close" : "Cancel", IsCancel = true };
+        dialog.Opened += (_, _) => close.Focus(); // Enter must never confirm a destructive action by default
         close.Click += (_, _) => dialog.Close(false); buttons.Children.Add(close);
         if (action is not null)
         {
