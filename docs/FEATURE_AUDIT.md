@@ -37,11 +37,11 @@ The status means this build contains no safe, verified installation payload for 
 
 ## Changes intended to reduce monitoring overhead
 
-Lean mode samples resources every 4 seconds, process/network tables every 10 seconds, and services/rules every 60 seconds. Capture time can extend the effective interval. Fast mode requests 2/5/30 seconds. History writes occur every 20 seconds by default. Process metadata and endpoint-owner names are cached; collection replacements emit one table notification; overview tables display 12 rows; endpoint history keeps 60 samples and diagrams draw six filtered endpoints without animation timers. File hashes/module details remain on demand. Disk enumeration runs in bounded background batches.
+Lean mode samples resources every 4 seconds, process/network tables every 10 seconds, and services/rules every 60 seconds. Capture time can extend the effective interval. Fast mode requests 2/5/30 seconds. History writes occur every 20 seconds by default. Process metadata and endpoint-owner names are cached; collection replacements emit one table notification; overview tables display 8 processes and 6 endpoints; endpoint history keeps 60 samples and diagrams draw six filtered endpoints without animation timers. File hashes/module details remain on demand. Disk enumeration runs in bounded background batches.
 
 ## Remaining release blockers
 
-The signed elevated broker, production installer/uninstaller and rollback receipts, signature/hash-verified update pipeline, background collector, capture driver, IPv6 and per-process network rates, Defender integration, trained local model, process ancestry/user/command-line completeness, persistent action audit, exports, comprehensive disk allocation accounting and full accessibility testing are still outstanding. Certificates, driver signing and clean Windows 10/11 x64/ARM64 validation cannot be substituted by interface buttons.
+The signed elevated broker, production installer/uninstaller and rollback receipts, signature/hash-verified update pipeline, background collector, capture driver, UDP/IPv6 network rates, Defender integration, trained local model, process user names, persistent action audit, comprehensive disk allocation accounting and full accessibility testing are still outstanding. Certificates, driver signing and clean Windows 10/11 x64/ARM64 validation cannot be substituted by interface buttons.
 
 ## Recent additions (verified by build, unit tests, smoke run and a startup check)
 

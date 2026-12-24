@@ -38,7 +38,7 @@ public sealed class TreemapControl : Control
         if (files.Length == 0)
         {
             var text = new FormattedText("Choose a folder to build its treemap", System.Globalization.CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight, Typeface.Default, 14, Brushes.Gray);
+                FlowDirection.LeftToRight, new Typeface("Cascadia Mono,Consolas"), 12, new SolidColorBrush(Color.Parse("#A8ABB4")));
             context.DrawText(text, new Point(20, 20)); return;
         }
         DrawSlice(context, files, new Rect(0, 0, Bounds.Width, Bounds.Height), true);
@@ -50,12 +50,12 @@ public sealed class TreemapControl : Control
         if (files.Count == 1)
         {
             var entry = files[0]; var rect = area.Deflate(1);
-            context.DrawRectangle(Brush(entry.Extension), new Pen(Brushes.White, 1), rect, 4, 4);
+            context.DrawRectangle(Brush(entry.Extension), null, rect, 2, 2);
             _hitAreas.Add((rect, entry));
             if (rect.Width > 92 && rect.Height > 34)
             {
                 var label = new FormattedText(entry.Name, System.Globalization.CultureInfo.CurrentCulture,
-                    FlowDirection.LeftToRight, Typeface.Default, 11, Brushes.White) { MaxTextWidth = rect.Width - 12, MaxTextHeight = rect.Height - 8 };
+                    FlowDirection.LeftToRight, new Typeface("Cascadia Mono,Consolas"), 11, Brushes.White) { MaxTextWidth = rect.Width - 12, MaxTextHeight = rect.Height - 8 };
                 context.DrawText(label, rect.TopLeft + new Vector(6, 5));
             }
             return;
@@ -70,17 +70,27 @@ public sealed class TreemapControl : Control
         DrawSlice(context, files.Skip(split).ToArray(), b, !vertical);
     }
 
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    private DiskEntry? EntryAt(PointerEventArgs e)
     {
         var point = e.GetPosition(this);
-        var selected = _hitAreas.LastOrDefault(x => x.Rect.Contains(point)).Entry;
-        if (selected is not null) EntrySelected?.Invoke(this, selected);
+        return _hitAreas.LastOrDefault(x => x.Rect.Contains(point)).Entry;
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        ToolTip.SetTip(this, EntryAt(e) is { } entry ? $"{entry.Name}  ·  {entry.SizeText}" : null);
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        if (EntryAt(e) is { } selected) EntrySelected?.Invoke(this, selected);
         base.OnPointerPressed(e);
     }
 
     private static IBrush Brush(string extension)
     {
-        var colors = new[] { "#2563EB", "#0891B2", "#7C3AED", "#059669", "#D97706", "#DB2777", "#475569", "#DC2626" };
+        var colors = new[] { "#35607A", "#2F6F6A", "#5B4F86", "#4B6B3C", "#8A6328", "#7F4566", "#4C5866", "#8A4640" };
         var hash = string.IsNullOrEmpty(extension) ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(extension);
         return new SolidColorBrush(Color.Parse(colors[Math.Abs(hash % colors.Length)]));
     }

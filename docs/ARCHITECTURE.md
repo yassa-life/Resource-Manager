@@ -3,7 +3,7 @@
 The solution separates platform-neutral records and contracts from Windows collection and the Avalonia presentation layer.
 
 - `ResourceManager.Core`: immutable telemetry records, collector/control contracts, risk explanations, and component manifests.
-- `ResourceManager.Infrastructure.Windows`: Windows resource, process, IPv4 network, folder, disk, process-control, and SQLite adapters.
+- `ResourceManager.Infrastructure.Windows`: Windows resource, process, IPv4/IPv6 network, folder, disk, process-control, and SQLite adapters.
 - `ResourceManager.App`: portable Avalonia shell, design system, guarded user actions, treemap, and live orchestration.
 
 Collector failures are expected operational states. A collector must report unavailable information instead of synthesizing zeros or claiming success.

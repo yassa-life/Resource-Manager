@@ -34,6 +34,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private string _persistenceStatus = "Not scanned yet.";
     private string _openFileStatus = "Open files are not included. Tick the box to also find files held open by running programs.";
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly SemaphoreSlim _refreshNow = new(0);
+    private long _statusHeldUntil;
+    private bool _replacing; // a grid clears or moves its selection while its rows are swapped; that is not the user choosing
+    private string _serviceSearch = string.Empty;
+    private long _diskFileCount, _diskBytes;
     private CancellationTokenSource? _scan;
     private CancellationTokenSource? _deepInspect;
     private ResourceSample? _current;
@@ -44,7 +49,6 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private FolderRelationship? _selectedFolderRelationship;
     private ThreatFinding? _selectedFinding;
     private ResourceSample? _selectedResourceSample;
-    private string _inspectorDetails = "Select a row to inspect its raw fields and relationships.";
     private string _deepProcessDetails = "Deep inspection is off by default to keep monitoring lightweight.";
     private string _status = "Starting local collectors…";
     private string _diskPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -70,13 +74,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public RangeObservableCollection<ProcessSnapshot> OverviewProcesses { get; } = [];
     public RangeObservableCollection<NetworkFlow> NetworkFlows { get; } = [];
     public RangeObservableCollection<ServiceRecord> Services { get; } = [];
+    public RangeObservableCollection<ServiceRecord> VisibleServices { get; } = [];
     public RangeObservableCollection<NetworkFlow> VisibleNetworkFlows { get; } = [];
     public RangeObservableCollection<NetworkFlow> OverviewNetworkFlows { get; } = [];
     public RangeObservableCollection<ServiceRecord> NetworkServiceCandidates { get; } = [];
-    public ObservableCollection<DiskEntry> DiskEntries { get; } = [];
-    public ObservableCollection<DiskEntry> VisibleDiskEntries { get; } = [];
+    public List<DiskEntry> DiskEntries { get; } = [];
+    public RangeObservableCollection<DiskEntry> VisibleDiskEntries { get; } = [];
     public ObservableCollection<DiskTreeNode> DiskTree { get; } = [];
-    public ObservableCollection<DiskExtensionSummary> DiskExtensions { get; } = [];
+    public RangeObservableCollection<DiskExtensionSummary> DiskExtensions { get; } = [];
     public RangeObservableCollection<FolderRelationship> FolderRelationships { get; } = [];
     public RangeObservableCollection<ThreatFinding> Findings { get; } = [];
     public RangeObservableCollection<ComponentManifest> Components { get; } = [];
@@ -88,17 +93,18 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public RangeObservableCollection<ProcessNetworkRate> NetworkRates { get; } = [];
     public string NetworkRateStatus => _rates?.StatusMessage ?? "per-process rates unavailable";
     public string AlertSummary => Alerts.Count == 0 ? "no alerts this session" : $"{Alerts.Count} alert(s) this session";
+    /// <summary>Newest first.</summary>
     public ObservableCollection<ResourceSample> RecentSamples { get; } = [];
 
     public ResourceSample? Current { get => _current; private set => Set(ref _current, value); }
-    public ProcessSnapshot? SelectedProcess { get => _selectedProcess; set { if (_selectedProcess?.Identity != value?.Identity) { _deepInspect?.Cancel(); DeepProcessDetails = "Deep inspection is off by default to keep monitoring lightweight."; } Set(ref _selectedProcess, value); OnPropertyChanged(nameof(ProcessTechnicalDetails)); RefreshRelatedFlows(); if (value is not null) InspectorDetails = ProcessTechnicalDetails; } }
-    public NetworkFlow? SelectedNetworkFlow { get => _selectedNetworkFlow; set { Set(ref _selectedNetworkFlow, value); OnPropertyChanged(nameof(NetworkTechnicalDetails)); RefreshNetworkServiceCandidates(); if (value is not null) InspectorDetails = NetworkTechnicalDetails; } }
-    public ServiceRecord? SelectedNetworkService { get => _selectedNetworkService; set => Set(ref _selectedNetworkService, value); }
-    public ServiceRecord? SelectedService { get => _selectedService; set { Set(ref _selectedService, value); OnPropertyChanged(nameof(ServiceTechnicalDetails)); RefreshRelatedFlows(); if (value is not null) InspectorDetails = ServiceTechnicalDetails; } }
-    public FolderRelationship? SelectedFolderRelationship { get => _selectedFolderRelationship; set { Set(ref _selectedFolderRelationship, value); OnPropertyChanged(nameof(FolderTechnicalDetails)); if (value is not null) InspectorDetails = FolderTechnicalDetails; } }
-    public ThreatFinding? SelectedFinding { get => _selectedFinding; set { Set(ref _selectedFinding, value); OnPropertyChanged(nameof(FindingTechnicalDetails)); if (value is not null) InspectorDetails = FindingTechnicalDetails; } }
-    public ResourceSample? SelectedResourceSample { get => _selectedResourceSample; set { Set(ref _selectedResourceSample, value); OnPropertyChanged(nameof(ResourceTechnicalDetails)); if (value is not null) InspectorDetails = ResourceTechnicalDetails; } }
-    public PersistenceItem? SelectedPersistence { get => _selectedPersistence; set { Set(ref _selectedPersistence, value); OnPropertyChanged(nameof(PersistenceTechnicalDetails)); } }
+    public ProcessSnapshot? SelectedProcess { get => _selectedProcess; set { if (_replacing) return; if (_selectedProcess?.Identity != value?.Identity) { _deepInspect?.Cancel(); DeepProcessDetails = "Deep inspection is off by default to keep monitoring lightweight."; } Set(ref _selectedProcess, value); OnPropertyChanged(nameof(ProcessTechnicalDetails)); RefreshRelatedFlows(); } }
+    public NetworkFlow? SelectedNetworkFlow { get => _selectedNetworkFlow; set { if (_replacing) return; Set(ref _selectedNetworkFlow, value); OnPropertyChanged(nameof(NetworkTechnicalDetails)); RefreshNetworkServiceCandidates(); } }
+    public ServiceRecord? SelectedNetworkService { get => _selectedNetworkService; set { if (_replacing) return; Set(ref _selectedNetworkService, value); } }
+    public ServiceRecord? SelectedService { get => _selectedService; set { if (_replacing) return; Set(ref _selectedService, value); OnPropertyChanged(nameof(ServiceTechnicalDetails)); RefreshRelatedFlows(); } }
+    public FolderRelationship? SelectedFolderRelationship { get => _selectedFolderRelationship; set { Set(ref _selectedFolderRelationship, value); OnPropertyChanged(nameof(FolderTechnicalDetails)); } }
+    public ThreatFinding? SelectedFinding { get => _selectedFinding; set { if (_replacing) return; Set(ref _selectedFinding, value); OnPropertyChanged(nameof(FindingTechnicalDetails)); } }
+    public ResourceSample? SelectedResourceSample { get => _selectedResourceSample; set { Set(ref _selectedResourceSample, value); OnPropertyChanged(nameof(ResourceTechnicalDetails)); } }
+    public PersistenceItem? SelectedPersistence { get => _selectedPersistence; set { if (_replacing) return; Set(ref _selectedPersistence, value); OnPropertyChanged(nameof(PersistenceTechnicalDetails)); } }
     public bool ShowProcessTree { get => _showProcessTree; set { Set(ref _showProcessTree, value); ApplyProcessFilter(); } }
     public bool IncludeOpenFiles { get => _includeOpenFiles; set => Set(ref _includeOpenFiles, value); }
     public bool IsPersistenceScanning { get => _isPersistenceScanning; private set => Set(ref _isPersistenceScanning, value); }
@@ -106,9 +112,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public string OpenFileStatus { get => _openFileStatus; private set => Set(ref _openFileStatus, value); }
     public string PersistenceTechnicalDetails => SelectedPersistence is not { } i ? "Select an entry to see why it was scored this way." :
         $"ENTRY\nName                {i.Entry.Name}\nSource              {i.Entry.Source}\nLocation            {i.Entry.Location}\nCommand             {i.Entry.Command}\nFile                {Field(i.Entry.ImagePath)}\nSignature           {(i.IsSigned is null ? "Not determined" : i.IsSigned.Value ? "Trusted" : "Unsigned or untrusted")}\n\nASSESSMENT\nScore               {i.Score}/100\nSeverity            {i.Severity}\n\nWHY\n{(i.Reasons.Count == 0 ? "Nothing unusual in the available evidence." : string.Join("\n", i.Reasons.Select(r => "• " + r)))}\n\nA score is a prompt to look, not a malware verdict. Many legitimate programs start with Windows.";
-    public string InspectorDetails { get => _inspectorDetails; private set => Set(ref _inspectorDetails, value); }
     public string DeepProcessDetails { get => _deepProcessDetails; private set => Set(ref _deepProcessDetails, value); }
-    public string Status { get => _status; private set => Set(ref _status, value); }
+    /// <summary>A result or progress message. It stays readable for a few seconds before the live summary returns.</summary>
+    public string Status { get => _status; private set { _statusHeldUntil = Environment.TickCount64 + 8000; Set(ref _status, value); } }
+    private void ShowLiveStatus(string text) { if (Environment.TickCount64 >= _statusHeldUntil) Set(ref _status, text, nameof(Status)); }
     public string DiskPath { get => _diskPath; set => Set(ref _diskPath, value); }
     public bool PrivateSession { get => _privateSession; set => Set(ref _privateSession, value); }
     public bool ShowDiagrams { get => _showDiagrams; set => Set(ref _showDiagrams, value); }
@@ -149,15 +156,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool SamplingPaused { get => _samplingPaused; set => Set(ref _samplingPaused, value); }
     public string NetworkCollectorStatus => _network.StatusMessage;
     public string ProcessSearch { get => _processSearch; set { Set(ref _processSearch, value); ApplyProcessFilter(); } }
+    public string ServiceSearch { get => _serviceSearch; set { Set(ref _serviceSearch, value); ApplyServiceFilter(); } }
     public string NetworkSearch { get => _networkSearch; set { Set(ref _networkSearch, value); ApplyNetworkFilter(); } }
     public DiskTreeNode? SelectedDiskFolder { get => _selectedDiskFolder; set { Set(ref _selectedDiskFolder, value); ApplyDiskFilter(); } }
     public DiskExtensionSummary? SelectedExtension { get => _selectedExtension; set { Set(ref _selectedExtension, value); ApplyDiskFilter(); } }
-    public DiskEntry? SelectedDiskEntry { get => _selectedDiskEntry; set { Set(ref _selectedDiskEntry, value); OnPropertyChanged(nameof(DiskTechnicalDetails)); if (value is not null) InspectorDetails = DiskTechnicalDetails; } }
+    public DiskEntry? SelectedDiskEntry { get => _selectedDiskEntry; set { Set(ref _selectedDiskEntry, value); OnPropertyChanged(nameof(DiskTechnicalDetails)); } }
     public int ProcessCount => _allProcessCount;
     public int ConnectionCount => _allEndpointCount;
     public string SelfImpactText => Processes.FirstOrDefault(p => p.Pid == Environment.ProcessId) is { } self
-        ? $"APP IMPACT {self.CpuText} CPU · {self.MemoryText} RAM"
-        : "APP IMPACT: COLLECTING";
+        ? $"this app: {self.CpuText} cpu · {self.MemoryText}"
+        : "this app: measuring…";
     public int FindingCount => Findings.Count(f => f.Severity >= RiskSeverity.Medium);
     public string ServiceStatusText => _services.State == CollectorState.Active
         ? $"{Services.Count:N0} services detected"
@@ -165,8 +173,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public string CpuText => $"{Current?.CpuPercent ?? 0:N0}%";
     public string MemoryText => Current?.MemorySummary ?? "Collecting…";
     public double MemoryPercent => Current?.MemoryPercent ?? 0;
-    public string DiskTotal => ByteSize.Format(DiskEntries.Where(x => !x.IsDirectory).Sum(x => x.LogicalBytes));
-    public string DiskCount => $"{DiskEntries.Count(x => !x.IsDirectory):N0} files";
+    public string DiskTotal => ByteSize.Format(_diskBytes);
+    public string DiskCount => $"{_diskFileCount:N0} files";
     public string ProcessTechnicalDetails => SelectedProcess is not { } p ? "Select a process to inspect it." :
         $"IDENTITY\nPID                 {p.Pid}\nStarted             {p.Identity.StartTime:yyyy-MM-dd HH:mm:ss zzz}\nObserved            {p.ObservedAt:yyyy-MM-dd HH:mm:ss zzz}\nParent              {(p.ParentPid is { } parentPid ? $"{parentPid} {Processes.FirstOrDefault(x => x.Pid == parentPid && x.Identity.StartTime <= p.Identity.StartTime)?.Name}".TrimEnd() : "Not collected")}\nUser                {Field(p.User)}\nArchitecture        {Field(p.Architecture)}\n\nEXECUTABLE\nName                {p.Name}\nPath                {Field(p.ExecutablePath)}\nCommand line        {Field(p.CommandLine)}\nPublisher           {Field(p.Publisher)}\nSignature           {(p.IsSigned is null ? "Not checked" : p.IsSigned.Value ? "Signed" : "Unsigned")}\n\nRESOURCES\nCPU                 {p.CpuPercent:N1}%\nWorking set         {ByteSize.Format(p.WorkingSetBytes)}\nPrivate memory      {ByteSize.Format(p.PrivateBytes)}\nThreads             {p.ThreadCount}\nHandles             {p.HandleCount}\n\nRELATIONSHIPS\nNetwork endpoints   {NetworkFlows.Count(f => f.Pid == p.Pid)}\nHosted services     {Services.Count(s => s.ProcessId == p.Pid)}\n\nLIMITS\nGPU and disk I/O are not collected. Use deep inspect for the executable hash and loaded modules.";
     public string NetworkTechnicalDetails => SelectedNetworkFlow is not { } f ? "Select an endpoint to inspect it." :
@@ -199,7 +207,6 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         LoadPreferences();
         RefreshComponents();
         _ = RunAsync(_lifetime.Token);
-        _ = ScanPersistenceAsync();
     }
 
     private async Task RunAsync(CancellationToken token)
@@ -209,8 +216,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             var historyAvailable = true;
             try
             {
-                await _history.InitializeAsync(token);
-                foreach (var sample in (await _history.ReadRecentAsync(60, token)).OrderBy(s => s.Timestamp)) RecentSamples.Add(sample);
+                // SQLite's async calls block, so keep them off the UI thread or the window opens late.
+                var saved = await Task.Run(async () => { await _history.InitializeAsync(token); return await _history.ReadRecentAsync(60, token); }, token);
+                foreach (var sample in saved) RecentSamples.Add(sample);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
             {
@@ -229,11 +237,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             var nextSecurity = DateTimeOffset.MinValue;
             var nextHistory = DateTimeOffset.MinValue;
             var nextPrune = DateTimeOffset.MinValue;
+            // CPU use is a difference between two readings; without this the first screen and a saved sample would claim 0%.
+            await Task.Run(async () => { await _resources.CaptureAsync(token); await _processes.CaptureAsync(token); }, token).ConfigureAwait(false);
+            await Task.Delay(500, token).ConfigureAwait(false);
             while (!token.IsCancellationRequested)
             {
                 if (SamplingPaused)
                 {
-                    await Dispatcher.UIThread.InvokeAsync(() => Status = "sampling paused · displayed values are frozen");
+                    await Dispatcher.UIThread.InvokeAsync(() => ShowLiveStatus("sampling paused · displayed values are frozen"));
                     await Task.Delay(1000, token).ConfigureAwait(false);
                     continue;
                 }
@@ -280,20 +291,20 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     Current = resource;
+                    if (IsLoading) _ = ScanPersistenceAsync(); // hashes 100+ files, so it waits until live data is on screen
                     IsLoading = false;
                     if (processDue)
                     {
                         _allProcessCount = processList.Count;
                         Replace(Processes, processList);
-                        Replace(OverviewProcesses, processList.Take(12));
+                        Replace(OverviewProcesses, processList.Take(8));
                         ApplyProcessFilter();
                     }
                     if (networkDue)
                     {
-                        var selected = SelectedNetworkFlow;
                         _allEndpointCount = flowList.Count;
                         Replace(NetworkFlows, flowList);
-                        Replace(OverviewNetworkFlows, flowList.OrderBy(f => f.State == "Established" ? 0 : 1).Take(12));
+                        Replace(OverviewNetworkFlows, flowList.OrderBy(f => f.State == "Established" ? 0 : 1).Take(6));
                         ApplyNetworkFilter();
                         EndpointCounts.Add(flowList.Count);
                         while (EndpointCounts.Count > 60) EndpointCounts.RemoveAt(0);
@@ -302,9 +313,6 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                         OnPropertyChanged(nameof(NetworkCollectorStatus));
                         Replace(NetworkRates, rateList.Where(r => r.Total >= 1).Take(10));
                         OnPropertyChanged(nameof(NetworkRateStatus));
-                        SelectedNetworkFlow = selected is null ? null : VisibleNetworkFlows.FirstOrDefault(f =>
-                            f.Pid == selected.Pid && f.Protocol == selected.Protocol &&
-                            f.LocalEndpoint == selected.LocalEndpoint && f.RemoteEndpoint == selected.RemoteEndpoint);
                     }
                     if (processDue || networkDue)
                     {
@@ -316,9 +324,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                     }
                     if (serviceDue)
                     {
-                        var selectedName = SelectedService?.Name;
-                        Replace(Services, serviceList);
-                        SelectedService = Services.FirstOrDefault(x => x.Name == selectedName);
+                        ShowServices(serviceList);
                         OnPropertyChanged(nameof(ServiceStatusText));
                         RefreshRelatedFlows();
                         RefreshNetworkServiceCandidates();
@@ -329,9 +335,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                         Replace(Findings, findings);
                         SelectedFinding = Findings.FirstOrDefault(f => f.Process == selectedIdentity);
                     }
-                    RecentSamples.Add(resource);
-                    while (RecentSamples.Count > 120) RecentSamples.RemoveAt(0);
-                    Status = $"LIVE · resource {resourceInterval}s · process/network {activityInterval}s · services/security {backgroundInterval}s · {now:T}";
+                    RecentSamples.Insert(0, resource);
+                    while (RecentSamples.Count > 120) RecentSamples.RemoveAt(RecentSamples.Count - 1);
+                    ShowLiveStatus($"live · updated {now:T} · resources every {resourceInterval}s, processes and network {activityInterval}s, services {backgroundInterval}s");
                     NotifySummary();
                 });
                 if (historyAvailable && !PrivateSession && now >= nextHistory)
@@ -352,7 +358,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                         await Dispatcher.UIThread.InvokeAsync(() => Status = "History write failed; monitoring continues in memory.");
                     }
                 }
-                await Task.Delay(TimeSpan.FromSeconds(resourceInterval), token).ConfigureAwait(false);
+                if (await _refreshNow.WaitAsync(TimeSpan.FromSeconds(resourceInterval), token).ConfigureAwait(false))
+                {
+                    await Task.Delay(300, token).ConfigureAwait(false); // give a just-ended process time to leave the system tables
+                    nextProcess = nextNetwork = nextService = DateTimeOffset.MinValue;
+                }
             }
         }
         catch (OperationCanceledException) { }
@@ -364,7 +374,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         if (IsDiskScanning) return;
         _scan?.Cancel(); _scan?.Dispose(); _scan = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var token = _scan.Token;
-        DiskPath = path; DiskEntries.Clear(); VisibleDiskEntries.Clear(); DiskTree.Clear(); DiskExtensions.Clear();
+        DiskPath = path; _diskFileCount = _diskBytes = 0; DiskEntries.Clear(); VisibleDiskEntries.Clear(); DiskTree.Clear(); DiskExtensions.Clear();
         _selectedDiskFolder = null; _selectedExtension = null; IsDiskScanning = true; Status = $"Scanning {path}…";
         try
         {
@@ -388,15 +398,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             }, token);
             await foreach (var batch in batches.Reader.ReadAllAsync(token))
             {
-                foreach (var item in batch) DiskEntries.Add(item);
+                DiskEntries.AddRange(batch);
+                foreach (var item in batch) if (!item.IsDirectory) { _diskFileCount++; _diskBytes += item.LogicalBytes; }
                 Status = $"Scanning · {DiskCount} · {DiskTotal}";
                 NotifyDisk();
             }
             await producer;
-            BuildDiskTree(path);
-            foreach (var group in DiskEntries.Where(x => !x.IsDirectory).GroupBy(x => string.IsNullOrEmpty(x.Extension) ? "(no extension)" : x.Extension)
+            var (tree, extensions) = await Task.Run(() => (BuildDiskTree(path), DiskEntries.Where(x => !x.IsDirectory).GroupBy(x => string.IsNullOrEmpty(x.Extension) ? "(no extension)" : x.Extension)
                 .Select(g => new DiskExtensionSummary(g.Key, g.Count(), g.Sum(x => x.LogicalBytes)))
-                .OrderByDescending(x => x.TotalBytes).Take(40)) DiskExtensions.Add(group);
+                .OrderByDescending(x => x.TotalBytes).Take(40).ToArray()), token);
+            DiskTree.Add(tree); Replace(DiskExtensions, extensions);
             Status = $"Disk scan complete · {DiskCount} · {DiskTotal}"; NotifyDisk();
             ApplyDiskFilter();
         }
@@ -507,8 +518,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         {
             var result = await CompleteActionAsync(_serviceController.ControlAsync(selected.Name, action, _lifetime.Token));
             var services = await Task.Run(async () => await _services.CaptureAsync(_lifetime.Token));
-            Replace(Services, services);
-            SelectedService = Services.FirstOrDefault(s => s.Name == selected.Name);
+            ShowServices(services);
             return result;
         }
         finally { IsServiceBusy = false; }
@@ -521,16 +531,33 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         try
         {
             var result = await CompleteActionAsync(_serviceController.ControlAsync(selected.Name, "Stop", _lifetime.Token));
-            var selectedServiceName = SelectedService?.Name;
             var services = await Task.Run(async () => await _services.CaptureAsync(_lifetime.Token));
-            Replace(Services, services);
-            SelectedService = Services.FirstOrDefault(s => s.Name == selectedServiceName);
+            ShowServices(services);
             RefreshNetworkServiceCandidates();
             SelectedNetworkService = NetworkServiceCandidates.FirstOrDefault(s => s.Name == selected.Name);
             OnPropertyChanged(nameof(ServiceStatusText));
             return result;
         }
         finally { IsServiceBusy = false; }
+    }
+
+    public void RefreshNow() => _refreshNow.Release();
+
+    private void ShowServices(IReadOnlyList<ServiceRecord> services)
+    {
+        Replace(Services, services);
+        ApplyServiceFilter();
+    }
+
+    private void ApplyServiceFilter()
+    {
+        var query = ServiceSearch.Trim();
+        var selected = SelectedService?.Name;
+        Replace(VisibleServices, Services.Where(s => query.Length == 0 || s.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || s.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || s.Status.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || s.ProcessId?.ToString() == query));
+        SelectedService = VisibleServices.FirstOrDefault(s => s.Name == selected);
+        OnPropertyChanged(nameof(SelectedService)); // an unchanged record compares equal, but the grid still needs reselecting
     }
 
     private void RefreshRelatedFlows()
@@ -548,6 +575,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         Replace(NetworkServiceCandidates, ServicePortOwnership.FindCandidates(SelectedNetworkFlow, Services));
         SelectedNetworkService = NetworkServiceCandidates.FirstOrDefault(service => service.Name == selectedName)
             ?? (NetworkServiceCandidates.Count == 1 ? NetworkServiceCandidates[0] : null);
+        OnPropertyChanged(nameof(SelectedNetworkService));
         OnPropertyChanged(nameof(NetworkServiceSummary));
     }
 
@@ -584,6 +612,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     {
         var result = await action;
         Status = result.Succeeded ? $"{result.Action} completed for {result.Target}" : $"{result.Action} failed: {result.Error}";
+        RefreshNow();
         return result;
     }
 
@@ -627,21 +656,17 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private void ApplyNetworkFilter()
     {
         var query = NetworkSearch.Trim();
-        if (query.StartsWith("pid:", StringComparison.OrdinalIgnoreCase) && int.TryParse(query[4..], out var pid))
-        {
-            Replace(VisibleNetworkFlows, NetworkFlows.Where(f => f.Pid == pid));
-            return;
-        }
-        if (query.StartsWith("port:", StringComparison.OrdinalIgnoreCase) && int.TryParse(query[5..], out var port))
-        {
-            Replace(VisibleNetworkFlows, NetworkFlows.Where(f => f.LocalPort == port));
-            return;
-        }
-        Replace(VisibleNetworkFlows, NetworkFlows.Where(f => query.Length == 0 || f.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase)
+        var selected = SelectedNetworkFlow;
+        int? pid = query.StartsWith("pid:", StringComparison.OrdinalIgnoreCase) && int.TryParse(query[4..], out var id) ? id : null;
+        int? port = query.StartsWith("port:", StringComparison.OrdinalIgnoreCase) && int.TryParse(query[5..], out var number) ? number : null;
+        Replace(VisibleNetworkFlows, NetworkFlows.Where(f => pid is not null ? f.Pid == pid : port is not null ? f.LocalPort == port : query.Length == 0 || f.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase)
             || f.Pid.ToString().Contains(query, StringComparison.OrdinalIgnoreCase)
             || f.LocalEndpoint.Contains(query, StringComparison.OrdinalIgnoreCase)
             || f.RemoteEndpoint.Contains(query, StringComparison.OrdinalIgnoreCase)
             || f.Protocol.Contains(query, StringComparison.OrdinalIgnoreCase)));
+        SelectedNetworkFlow = selected is null ? null : VisibleNetworkFlows.FirstOrDefault(f =>
+            f.Pid == selected.Pid && f.Protocol == selected.Protocol &&
+            f.LocalEndpoint == selected.LocalEndpoint && f.RemoteEndpoint == selected.RemoteEndpoint);
     }
 
     private void ApplyDiskFilter()
@@ -655,7 +680,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                 extension, StringComparison.OrdinalIgnoreCase))).OrderByDescending(entry => entry.LogicalBytes).Take(5000));
     }
 
-    private void BuildDiskTree(string root)
+    private DiskTreeNode BuildDiskTree(string root)
     {
         var normalizedRoot = Path.GetFullPath(root);
         if (!string.Equals(normalizedRoot, Path.GetPathRoot(normalizedRoot), StringComparison.OrdinalIgnoreCase))
@@ -679,26 +704,24 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             {
                 var parent = Path.GetDirectoryName(current) ?? normalizedRoot;
                 if (!nodes.TryGetValue(parent, out var parentNode)) parentNode = rootNode;
-                var node = new DiskTreeNode(current, Path.GetFileName(current));
+                var node = new DiskTreeNode(current, Path.GetFileName(current), parentNode);
                 nodes[current] = node;
                 parentNode.Children.Add(node);
             }
             if (entry.IsDirectory) continue;
-            var parentPath = Path.GetDirectoryName(entry.Path);
-            while (parentPath is not null && nodes.TryGetValue(parentPath, out var node))
-            {
+            for (var node = nodes.GetValueOrDefault(Path.GetDirectoryName(entry.Path)!); node is not null; node = node.Parent)
                 node.TotalBytes += entry.LogicalBytes;
-                if (parentPath.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase)) break;
-                parentPath = Path.GetDirectoryName(parentPath);
-            }
         }
-        DiskTree.Add(rootNode);
+        foreach (var node in nodes.Values) node.Children.Sort((a, b) => b.TotalBytes.CompareTo(a.TotalBytes));
+        return rootNode;
     }
 
-    private static void Replace<T>(ObservableCollection<T> target, IEnumerable<T> source)
+    private void Replace<T>(RangeObservableCollection<T> target, IEnumerable<T> source)
     {
-        if (target is RangeObservableCollection<T> range) range.ReplaceWith(source);
-        else { target.Clear(); foreach (var item in source) target.Add(item); }
+        var outer = _replacing; // a selection setter can refresh a related list mid-swap
+        _replacing = true;
+        try { target.ReplaceWith(source); }
+        finally { _replacing = outer; }
     }
     private void NotifySummary()
     { OnPropertyChanged(nameof(ProcessCount)); OnPropertyChanged(nameof(ConnectionCount)); OnPropertyChanged(nameof(FindingCount)); OnPropertyChanged(nameof(CpuText)); OnPropertyChanged(nameof(MemoryText)); OnPropertyChanged(nameof(MemoryPercent)); OnPropertyChanged(nameof(SelfImpactText)); }
@@ -716,11 +739,12 @@ public sealed record DiskExtensionSummary(string Extension, int FileCount, long 
     public string TotalText => ByteSize.Format(TotalBytes);
 }
 
-public sealed class DiskTreeNode(string path, string name)
+public sealed class DiskTreeNode(string path, string name, DiskTreeNode? parent = null)
 {
+    public DiskTreeNode? Parent { get; } = parent;
     public string Path { get; } = path;
     public string Name { get; } = name;
     public long TotalBytes { get; set; }
     public string Display => $"{Name}  ·  {ByteSize.Format(TotalBytes)}";
-    public ObservableCollection<DiskTreeNode> Children { get; } = [];
+    public List<DiskTreeNode> Children { get; } = [];
 }

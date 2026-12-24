@@ -14,9 +14,10 @@ public sealed class WindowsDiskScanner : IDiskScanner
         {
             cancellationToken.ThrowIfCancellationRequested();
             var directory = pending.Pop();
-            IEnumerable<string>? entries = null;
+            FileSystemInfo[]? entries = null;
             var accessDenied = false;
-            try { entries = Directory.EnumerateFileSystemEntries(directory).ToArray(); }
+            // The directory listing already carries size, dates and attributes, so files need no further reads.
+            try { entries = new DirectoryInfo(directory).GetFileSystemInfos(); }
             catch (UnauthorizedAccessException) { accessDenied = true; }
             catch (IOException) { }
             if (accessDenied)
@@ -29,23 +30,13 @@ public sealed class WindowsDiskScanner : IDiskScanner
             foreach (var entry in entries)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                FileAttributes attributes;
-                try { attributes = File.GetAttributes(entry); } catch { continue; }
-                var isDirectory = attributes.HasFlag(FileAttributes.Directory);
-                var isReparse = attributes.HasFlag(FileAttributes.ReparsePoint);
-                if (isDirectory)
-                {
-                    DateTimeOffset modified;
-                    try { modified = Directory.GetLastWriteTimeUtc(entry); } catch { modified = DateTimeOffset.MinValue; }
-                    yield return new DiskEntry(entry, Path.GetFileName(entry), true, 0, 0, string.Empty, modified);
-                    if (!isReparse) pending.Push(entry);
-                }
+                if (entry is FileInfo file)
+                    yield return new DiskEntry(file.FullName, file.Name, false, file.Length, file.Length,
+                        file.Extension.ToLowerInvariant(), file.LastWriteTimeUtc);
                 else
                 {
-                    FileInfo info;
-                    try { info = new FileInfo(entry); } catch { continue; }
-                    yield return new DiskEntry(entry, info.Name, false, info.Length, info.Length,
-                        info.Extension.ToLowerInvariant(), info.LastWriteTimeUtc);
+                    yield return new DiskEntry(entry.FullName, entry.Name, true, 0, 0, string.Empty, entry.LastWriteTimeUtc);
+                    if (!entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) pending.Push(entry.FullName);
                 }
                 if (++seen % 256 == 0) await Task.Yield();
             }

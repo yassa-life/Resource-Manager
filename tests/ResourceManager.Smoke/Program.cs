@@ -95,6 +95,7 @@ var unsignedFile = Path.Combine(Path.GetTempPath(), "rm-unsigned-" + Guid.NewGui
 File.WriteAllText(unsignedFile, "not a real executable");
 try
 {
+    if (verifier.IsSigned(Path.Combine(Environment.SystemDirectory, "cmd.exe")) != true) throw new InvalidOperationException("A catalog-signed Windows file was not recognised as signed.");
     if (verifier.IsSigned(unsignedFile) == true) throw new InvalidOperationException("An unsigned file was reported as signed.");
     Console.WriteLine($"OK signature check: system dll={verifier.IsSigned(cmd)?.ToString() ?? "undetermined"}, plain file={verifier.IsSigned(unsignedFile)?.ToString() ?? "undetermined"}");
 }

@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using ResourceManager.Core;
@@ -20,7 +19,7 @@ public sealed class WindowsNetworkCollector : INetworkCollector
         }
         var now = DateTimeOffset.Now;
         var flows = new List<NetworkFlow>();
-        var names = new Dictionary<int, string>();
+        var names = ProcessNames.Snapshot();
         var errors = new List<(string Table, uint Code)>();
         Read<TcpRow>(GetExtendedTcpTable, 2, 5, "IPv4 TCP", row =>
             flows.Add(new("TCP", new IPAddress(row.LocalAddr).ToString(), Port(row.LocalPort),
@@ -82,10 +81,8 @@ public sealed class WindowsNetworkCollector : INetworkCollector
     private static int Port(uint value) => (ushort)IPAddress.NetworkToHostOrder((short)(value & 0xffff));
     private static string ProcessName(int pid, Dictionary<int, string> names)
     {
-        if (names.TryGetValue(pid, out var name)) return name;
-        try { using var process = Process.GetProcessById(pid); name = process.ProcessName; }
-        catch { name = pid == 0 ? "unattributed" : "unavailable"; }
-        return names[pid] = name;
+        if (pid != 0 && names.TryGetValue(pid, out var name)) return name;
+        return pid == 0 ? "unattributed" : "unavailable";
     }
     [StructLayout(LayoutKind.Sequential)] private struct TcpRow
     { public uint State, LocalAddr, LocalPort, RemoteAddr, RemotePort, Pid; }

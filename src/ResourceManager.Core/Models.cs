@@ -40,12 +40,14 @@ public sealed record ResourceSample(
     IReadOnlyList<DriveSnapshot> Drives)
 {
     public double MemoryPercent => PhysicalMemoryTotal == 0 ? 0 : PhysicalMemoryUsed * 100d / PhysicalMemoryTotal;
+    public bool IsMemoryHigh => MemoryPercent >= 90;
     public string MemorySummary => $"{ByteSize.Format(PhysicalMemoryUsed)} / {ByteSize.Format(PhysicalMemoryTotal)}";
 }
 
 public sealed record DriveSnapshot(string Name, string Format, long TotalBytes, long FreeBytes)
 {
     public double UsedPercent => TotalBytes == 0 ? 0 : (TotalBytes - FreeBytes) * 100d / TotalBytes;
+    public bool IsNearlyFull => UsedPercent >= 90;
     public string Summary => $"{ByteSize.Format(TotalBytes - FreeBytes)} used of {ByteSize.Format(TotalBytes)}";
 }
 

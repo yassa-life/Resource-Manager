@@ -29,8 +29,8 @@ public sealed class HistoryChartControl : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-        var samples = Items?.TakeLast(120).ToArray() ?? [];
-        var width = Math.Max(0, Bounds.Width - 24);
+        var samples = Items?.Take(120).Reverse().ToArray() ?? []; // the source is newest first
+        var width = Math.Max(0, Bounds.Width - Left - 12);
         var height = Math.Max(0, Bounds.Height - 24);
         if (width < 16 || height < 16) return;
 
@@ -38,13 +38,16 @@ public sealed class HistoryChartControl : Control
         for (var i = 0; i <= 4; i++)
         {
             var y = 12 + height * i / 4;
-            context.DrawLine(gridPen, new Point(12, y), new Point(12 + width, y));
+            context.DrawLine(gridPen, new Point(Left, y), new Point(Left + width, y));
+            if (i % 2 == 0) NetworkMapControl.Label(context, $"{100 - i * 25,3}%", 6, y - 7, "#A8ABB4");
         }
 
-        if (samples.Length < 2) return;
+        if (samples.Length < 2) { NetworkMapControl.Label(context, "collecting samples…", Left + 8, 20, "#A8ABB4"); return; }
         DrawSeries(context, samples, sample => sample.CpuPercent, "#88B9AD", width, height);
         DrawSeries(context, samples, sample => sample.MemoryPercent, "#7FA9BD", width, height);
     }
+
+    private const double Left = 42; // room for the percentage labels
 
     private static void DrawSeries(DrawingContext context, ResourceSample[] samples,
         Func<ResourceSample, double> value, string color, double width, double height)
@@ -52,8 +55,8 @@ public sealed class HistoryChartControl : Control
         var pen = new Pen(new SolidColorBrush(Color.Parse(color)), 2);
         for (var i = 1; i < samples.Length; i++)
         {
-            var a = new Point(12 + width * (i - 1) / (samples.Length - 1), 12 + height * (1 - Math.Clamp(value(samples[i - 1]), 0, 100) / 100));
-            var b = new Point(12 + width * i / (samples.Length - 1), 12 + height * (1 - Math.Clamp(value(samples[i]), 0, 100) / 100));
+            var a = new Point(Left + width * (i - 1) / (samples.Length - 1), 12 + height * (1 - Math.Clamp(value(samples[i - 1]), 0, 100) / 100));
+            var b = new Point(Left + width * i / (samples.Length - 1), 12 + height * (1 - Math.Clamp(value(samples[i]), 0, 100) / 100));
             context.DrawLine(pen, a, b);
         }
     }
